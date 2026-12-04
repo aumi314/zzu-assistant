@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ZZU Campus",
-  "version": "0.1.0",
+  "productName": "ZZU Assistant",
+  "version": "0.1.1",
   "identifier": "app.zzucampus.assistant",
   "build": {
     "frontendDist": "../ui"
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "郑大校园网助手",
+        "title": "郑大助手",
         "width": 480,
         "height": 740,
         "minWidth": 350,
@@ -28,7 +28,12 @@
     "active": true,
     "targets": "all",
     "category": "Utility",
-    "shortDescription": "ZZU campus network authentication",
+    "shortDescription": "ZZU Assistant",
+    "windows": {
+      "wix": {
+        "upgradeCode": "5462d5b3-39d8-504f-b692-149605fa6d3c"
+      }
+    },
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
   }
 }

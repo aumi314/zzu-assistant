@@ -287,7 +287,7 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &reconnect, &quit])?;
     let mut tray = TrayIconBuilder::with_id("campus")
-        .tooltip("郑大校园网助手")
+        .tooltip("郑大助手")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -343,10 +343,12 @@ async fn background(app: AppHandle) {
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            Some(vec!["--background"]),
-        ))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("ZZU Campus")
+                .args(["--background"])
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             snapshot,
             check_now,
@@ -378,7 +380,7 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("无法启动郑大校园网助手");
+        .expect("无法启动郑大助手");
     app.run(|_handle, _event| {
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = _event {

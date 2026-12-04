@@ -5897,7 +5897,7 @@ dependencies = [
 
 [[package]]
 name = "zzu-campus"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "reqwest 0.12.28",
@@ -5911,7 +5911,7 @@ dependencies = [
 
 [[package]]
 name = "zzu-campus-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "rpassword",
@@ -5922,7 +5922,7 @@ dependencies = [
 
 [[package]]
 name = "zzu-campus-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "keyring",
  "serde",

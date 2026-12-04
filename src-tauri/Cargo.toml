@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "ZZU Campus desktop assistant"
+description = "ZZU Assistant desktop app"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
