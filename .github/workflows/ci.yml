@@ -191,13 +191,13 @@ jobs:
           TARGET_DIR: target/${{ matrix.target }}/release
           CLI_NAME: ${{ matrix.cli_name }}
           TARGET: ${{ matrix.target }}
-          RUNNER_OS: ${{ matrix.os }}
+          BUNDLE_OS: ${{ matrix.os }}
         run: |
           set -euo pipefail
           source_dir="${TARGET_DIR}/bundle"
           bundle_dir="artifacts/${TARGET}"
           mkdir -p "${bundle_dir}"
-          case "${RUNNER_OS}" in
+          case "${BUNDLE_OS}" in
             windows)
               cp "${TARGET_DIR}/${CLI_NAME}" "${bundle_dir}/zzu-campus-${TARGET}.exe"
               find "${source_dir}" -type f \( -iname '*.msi' -o -iname '*-setup.exe' \) -exec cp {} "${bundle_dir}/" \;
@@ -212,9 +212,16 @@ jobs:
               chmod +x "${bundle_dir}/zzu-campus-${TARGET}"
               find "${source_dir}" -type f \( -iname '*.deb' -o -iname '*.AppImage' -o -iname '*.rpm' \) -exec cp {} "${bundle_dir}/" \;
               ;;
+            *)
+              echo "Unsupported bundle platform: ${BUNDLE_OS}" >&2
+              exit 1
+              ;;
           esac
           files=("${bundle_dir}"/*)
-          test "${#files[@]}" -gt 1
+          if test "${#files[@]}" -lt 2; then
+            echo "No installer found for ${TARGET} in ${source_dir}" >&2
+            exit 1
+          fi
           printf '%s\n' "${files[@]}"
 
       - name: Upload build artifacts
