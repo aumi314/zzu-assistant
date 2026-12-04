@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>郑大校园网助手</title>
+  <link rel="stylesheet" href="./app.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main class="app-shell">
+    <header class="app-header">
+      <img class="mark" src="./mark.png" alt="">
+      <div class="title-group">
+        <h1>郑大校园网助手</h1>
+        <p>ZZU CAMPUS</p>
+      </div>
+    </header>
+
+    <section class="hero-card" aria-labelledby="status-title">
+      <div class="hero-head">
+        <div>
+          <span class="eyebrow">当前状态</span>
+          <h2 id="status-title" class="state-title" data-state="idle">正在读取状态</h2>
+          <p id="status-detail" class="state-detail">正在连接后台服务…</p>
+        </div>
+        <span id="status-indicator" class="status-indicator" data-state="idle" aria-hidden="true"><i></i></span>
+      </div>
+
+      <div class="hero-meta">
+        <span>上次检查</span>
+        <strong id="last-checked">尚未检查</strong>
+      </div>
+
+      <button id="check-now" class="primary-button" type="button" disabled>
+        <span class="button-icon" aria-hidden="true">⟳</span>
+        <span id="check-now-label">立即检查</span>
+      </button>
+    </section>
+
+    <section class="settings-card" aria-label="自动化设置">
+      <label class="switch-row" for="auto-reconnect">
+        <span class="switch-copy">
+          <strong>自动重连</strong>
+          <small>检测到需要登录时自动认证</small>
+        </span>
+        <input id="auto-reconnect" type="checkbox" class="sr-only" disabled>
+        <span class="switch" aria-hidden="true"><i></i></span>
+      </label>
+      <label class="switch-row" for="autostart">
+        <span class="switch-copy">
+          <strong>开机自启</strong>
+          <small>登录系统后静默启动助手</small>
+        </span>
+        <input id="autostart" type="checkbox" class="sr-only" disabled>
+        <span class="switch" aria-hidden="true"><i></i></span>
+      </label>
+    </section>
+
+    <section class="credentials-card" aria-labelledby="credentials-title">
+      <div class="section-head">
+        <div>
+          <h2 id="credentials-title">登录凭据</h2>
+        </div>
+        <span id="credential-badge" class="badge" data-saved="false">未保存</span>
+      </div>
+
+      <form id="credentials-form" novalidate>
+        <label class="field">
+          <span>账号</span>
+          <input id="account" name="account" type="text" inputmode="numeric" autocomplete="username" spellcheck="false" maxlength="32" placeholder="请输入校园网账号" required>
+        </label>
+        <label class="field">
+          <span>密码</span>
+          <input id="password" name="password" type="password" autocomplete="current-password" maxlength="512" placeholder="请输入密码" required>
+        </label>
+
+        <p id="form-feedback" class="feedback" role="status" aria-live="polite"></p>
+
+        <div class="form-actions">
+          <button id="save-credentials" class="primary-button compact" type="submit">保存凭据</button>
+          <button id="clear-credentials" class="secondary-button" type="button" disabled>清除</button>
+        </div>
+      </form>
+    </section>
+
+    <p class="privacy-note">账号密码保存在本机系统凭据库。</p>
+  </main>
+</body>
+</html>

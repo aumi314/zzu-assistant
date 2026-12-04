@@ -1,0 +1,16 @@
+[package]
+name = "zzu-campus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }
+serde.workspace = true
+serde_json.workspace = true
+serde_urlencoded = "0.7"
+thiserror = "2"
+tokio.workspace = true
+zeroize.workspace = true

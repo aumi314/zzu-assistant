@@ -1,0 +1,17 @@
+[package]
+name = "zzu-campus-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "zzu-campus"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+rpassword = "7"
+tokio.workspace = true
+zeroize.workspace = true
+zzu-campus.workspace = true

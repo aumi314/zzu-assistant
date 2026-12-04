@@ -1,0 +1,9 @@
+/target/
+/src-tauri/gen/
+/node_modules/
+*.cred
+*.pfx
+*.p12
+*.mobileprovision
+.env
+.env.*

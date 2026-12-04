@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: Publish tag artifacts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: build
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          pattern: zzu-campus-*
+          merge-multiple: false
+
+      - name: Verify tag and package metadata
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          package_version="$(jq -er '.version' src-tauri/tauri.conf.json)"
+          test "${TAG_NAME}" = "v${package_version}" || {
+            echo "Tag ${TAG_NAME} does not match package version ${package_version}" >&2
+            exit 1
+          }
+          find artifacts -type f -printf '%P\n' | sort
+          test -n "$(find artifacts -type f -print -quit)"
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "${TAG_NAME}" artifacts/*/* \
+            --title "${TAG_NAME}" \
+            --generate-notes \
+            --verify-tag

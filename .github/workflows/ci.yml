@@ -1,0 +1,226 @@
+name: CI
+
+on:
+  workflow_call:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI_VERSION: 2.13.0
+
+jobs:
+  native-test:
+    name: Test (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            os: windows
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            os: macos
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            os: macos
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            os: linux
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Install Rust target
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target }}-cargo-
+
+      - name: Run crate tests
+        shell: bash
+        run: cargo test --locked --target ${{ matrix.target }} -p zzu-campus -p zzu-campus-cli
+
+  build-desktop:
+    name: Build desktop (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    needs: native-test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            tauri_asset: cargo-tauri-x86_64-pc-windows-msvc.zip
+            cli_name: zzu-campus.exe
+            os: windows
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            tauri_asset: cargo-tauri-x86_64-apple-darwin.zip
+            cli_name: zzu-campus
+            os: macos
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            tauri_asset: cargo-tauri-aarch64-apple-darwin.zip
+            cli_name: zzu-campus
+            os: macos
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            tauri_asset: cargo-tauri-x86_64-unknown-linux-gnu.tgz
+            cli_name: zzu-campus
+            os: linux
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Linux build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libdbus-1-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Install Rust target
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ matrix.target }}-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ matrix.target }}-cargo-
+
+      - name: Install Tauri CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset="${{ matrix.tauri_asset }}"
+          url="https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v${TAURI_CLI_VERSION}/${asset}"
+          install_dir="${RUNNER_TEMP}/tauri-cli"
+          mkdir -p "${install_dir}"
+          curl --fail --location --silent --show-error "${url}" --output "${install_dir}/${asset}"
+          case "${asset}" in
+            *.zip)
+              unzip -q "${install_dir}/${asset}" -d "${install_dir}"
+              ;;
+            *.tgz)
+              tar -xzf "${install_dir}/${asset}" -C "${install_dir}"
+              ;;
+          esac
+          cli_path="${install_dir}/cargo-tauri"
+          case "${{ matrix.os }}" in
+            windows) cli_path="${cli_path}.exe" ;;
+          esac
+          chmod +x "${cli_path}"
+          echo "${install_dir}" >> "${GITHUB_PATH}"
+          "${cli_path}" --version
+
+      - name: Check desktop crate
+        shell: bash
+        run: cargo check --locked --target ${{ matrix.target }} -p zzu-campus-desktop
+
+      - name: Build CLI artifact
+        shell: bash
+        run: cargo build --locked --release --target ${{ matrix.target }} -p zzu-campus-cli
+
+      - name: Build Tauri installers
+        shell: bash
+        run: cargo tauri build --no-bundle --target ${{ matrix.target }} -- --locked
+
+      - name: Bundle Tauri installers
+        shell: bash
+        run: cargo tauri bundle --target ${{ matrix.target }}
+
+      - name: Collect release artifacts
+        shell: bash
+        env:
+          TARGET_DIR: target/${{ matrix.target }}/release
+          CLI_NAME: ${{ matrix.cli_name }}
+          TARGET: ${{ matrix.target }}
+          RUNNER_OS: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          source_dir="${TARGET_DIR}/bundle"
+          bundle_dir="artifacts/${TARGET}"
+          mkdir -p "${bundle_dir}"
+          case "${RUNNER_OS}" in
+            windows)
+              cp "${TARGET_DIR}/${CLI_NAME}" "${bundle_dir}/zzu-campus-${TARGET}.exe"
+              find "${source_dir}" -type f \( -iname '*.msi' -o -iname '*-setup.exe' \) -exec cp {} "${bundle_dir}/" \;
+              ;;
+            macos)
+              cp "${TARGET_DIR}/${CLI_NAME}" "${bundle_dir}/zzu-campus-${TARGET}"
+              chmod +x "${bundle_dir}/zzu-campus-${TARGET}"
+              find "${source_dir}" -type f -iname '*.dmg' -exec cp {} "${bundle_dir}/" \;
+              ;;
+            linux)
+              cp "${TARGET_DIR}/${CLI_NAME}" "${bundle_dir}/zzu-campus-${TARGET}"
+              chmod +x "${bundle_dir}/zzu-campus-${TARGET}"
+              find "${source_dir}" -type f \( -iname '*.deb' -o -iname '*.AppImage' -o -iname '*.rpm' \) -exec cp {} "${bundle_dir}/" \;
+              ;;
+          esac
+          files=("${bundle_dir}"/*)
+          test "${#files[@]}" -gt 1
+          printf '%s\n' "${files[@]}"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zzu-campus-${{ matrix.target }}
+          path: artifacts/${{ matrix.target }}/*
+          if-no-files-found: error
+          retention-days: 14
