@@ -210,7 +210,11 @@ jobs:
             linux)
               cp "${TARGET_DIR}/${CLI_NAME}" "${bundle_dir}/zzu-campus-${TARGET}"
               chmod +x "${bundle_dir}/zzu-campus-${TARGET}"
-              find "${source_dir}" -type f \( -iname '*.deb' -o -iname '*.AppImage' -o -iname '*.rpm' \) -exec cp {} "${bundle_dir}/" \;
+              shopt -s nullglob
+              installers=("${source_dir}"/deb/*.deb "${source_dir}"/appimage/*.AppImage "${source_dir}"/rpm/*.rpm)
+              for installer in "${installers[@]}"; do
+                cp "${installer}" "${bundle_dir}/"
+              done
               ;;
             *)
               echo "Unsupported bundle platform: ${BUNDLE_OS}" >&2
