@@ -125,7 +125,11 @@
     mailFeedback: document.getElementById('mail-feedback'),
     mailList: document.getElementById('mail-list'),
     serviceList: document.getElementById('service-list'),
-    serviceFeedback: document.getElementById('service-feedback')
+    serviceFeedback: document.getElementById('service-feedback'),
+    easAppList: document.getElementById('eas-app-list'),
+    transcriptLoad: document.getElementById('transcript-load'),
+    transcriptFeedback: document.getElementById('transcript-feedback'),
+    transcriptView: document.getElementById('transcript-view')
   };
 
   let snapshot = null;
@@ -347,6 +351,7 @@
       }
       if (name === 'services') {
         loadServices();
+        loadEasApps();
       }
     });
   });
@@ -1342,6 +1347,58 @@
       .catch((error) => setHint(elements.planFeedback, readErrorMessage(error), 'error'));
   });
 
+  // ---- 成绩单 ----
+  function renderTranscript(transcript) {
+    elements.transcriptView.innerHTML = '';
+    const gpa = transcript.gpa == null ? '—' : transcript.gpa.toFixed(2);
+    const rank = transcript.rank
+      ? `专业年级排名 ${transcript.rank.rank}/${transcript.rank.total}`
+      : '暂无排名';
+    const earned = transcript.earnedCredits == null ? '0' : transcript.earnedCredits.toFixed(1);
+    appendText(
+      elements.transcriptView,
+      'p',
+      `累计绩点 ${gpa} · ${rank} · 已通过 ${earned} 学分`,
+      'plan-title'
+    );
+    for (const semester of transcript.semesters || []) {
+      const card = document.createElement('details');
+      card.className = 'location-browser';
+      const summary = document.createElement('summary');
+      const termGpa = semester.gpa == null ? '—' : semester.gpa.toFixed(2);
+      summary.textContent = `${semester.name || semester.code} · ${(semester.courses || []).length} 门 · 学期绩点 ${termGpa}`;
+      card.appendChild(summary);
+      for (const course of semester.courses || []) {
+        const score = course.score == null ? '未出分' : course.score;
+        const point = course.gradePoint == null ? '—' : course.gradePoint.toFixed(2);
+        const flags = [course.retake ? '重修' : '', course.state === 'normal' ? '' : course.state]
+          .filter(Boolean)
+          .join(' ');
+        appendText(
+          card,
+          'p',
+          `${course.courseCode} ${course.courseName} · ${course.credits == null ? '-' : course.credits} 学分 · ${score} · 绩点 ${point}${flags ? ` · ${flags}` : ''}`,
+          'plan-course'
+        );
+        if (course.detail) {
+          appendText(card, 'p', `构成：${course.detail}`, 'inline-hint');
+        }
+      }
+      elements.transcriptView.appendChild(card);
+    }
+  }
+
+  elements.transcriptLoad.addEventListener('click', () => {
+    setHint(elements.transcriptFeedback, '查询中…');
+    withOperation(() => invoke('eas_transcript'), { reportToMain: false })
+      .then((transcript) => {
+        renderTranscript(transcript);
+        const count = Array.isArray(transcript.semesters) ? transcript.semesters.length : 0;
+        setHint(elements.transcriptFeedback, `${count} 个学期`, 'success');
+      })
+      .catch((error) => setHint(elements.transcriptFeedback, readErrorMessage(error), 'error'));
+  });
+
   // ---- 邮箱 ----
   function refreshMailUnread() {
     withOperation(() => invoke('mail_unread'), { reportToMain: false })
@@ -1423,6 +1480,36 @@
           });
           row.appendChild(button);
           elements.serviceList.appendChild(row);
+        }
+      })
+      .catch((error) => setHint(elements.serviceFeedback, readErrorMessage(error), 'error'));
+  }
+
+  // ---- 教务页面 ----
+  function loadEasApps() {
+    if (elements.easAppList.childElementCount > 0) {
+      return;
+    }
+    withOperation(() => invoke('eas_app_list'), { reportToMain: false })
+      .then((list) => {
+        elements.easAppList.innerHTML = '';
+        for (const app of list || []) {
+          const row = document.createElement('li');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'secondary-button compact';
+          button.textContent = app.label;
+          button.addEventListener('click', () => {
+            setHint(elements.serviceFeedback, '正在生成教务页面地址…');
+            withOperation(() => invoke('eas_app_link', { appKey: app.key }), {
+              reportToMain: false
+            })
+              .then((link) => invoke('open_url', { url: link.url }))
+              .then(() => setHint(elements.serviceFeedback, '已在浏览器中打开。', 'success'))
+              .catch((error) => setHint(elements.serviceFeedback, readErrorMessage(error), 'error'));
+          });
+          row.appendChild(button);
+          elements.easAppList.appendChild(row);
         }
       })
       .catch((error) => setHint(elements.serviceFeedback, readErrorMessage(error), 'error'));

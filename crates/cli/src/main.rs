@@ -253,6 +253,24 @@ enum EasCommand {
         #[arg(long, help = "只看某个培养类别代码，例如 01")]
         code: Option<String>,
     },
+    #[command(about = "完整成绩单（按学期归并，含累计绩点与专业年级排名）")]
+    Transcript {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    #[command(about = "列出教务单页应用（学业预警、学籍等只能开页面）")]
+    Apps,
+    #[command(about = "生成教务单页应用的免登录地址")]
+    AppUrl {
+        #[arg(help = "页面标识，见 `eas apps`")]
+        app: String,
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1152,7 +1170,92 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
             }
             Ok(true)
         }
+        EasCommand::Transcript { account, device } => {
+            let client = eas_client(account, device).await?;
+            let transcript = client.transcript().await?;
+            if json {
+                println!("{}", serde_json::to_string(&transcript)?);
+            } else {
+                match transcript.rank {
+                    Some(rank) => println!(
+                        "累计绩点 {}，专业年级排名 {}/{}",
+                        fmt_gpa(transcript.gpa),
+                        rank.rank,
+                        rank.total
+                    ),
+                    None => println!("累计绩点 {}", fmt_gpa(transcript.gpa)),
+                }
+                println!("已通过学分 {:.1}", transcript.earned_credits);
+                for semester in &transcript.semesters {
+                    println!();
+                    println!("{}（{}）", semester.name, semester.code);
+                    if let Some(gpa) = semester.gpa {
+                        println!("  学期绩点 {gpa:.2}，计绩点学分 {:.1}", semester.credits);
+                    }
+                    for course in &semester.courses {
+                        let mut flags = String::new();
+                        if course.retake {
+                            flags.push_str(" 重修");
+                        }
+                        if course.state != "normal" {
+                            flags.push(' ');
+                            flags.push_str(&course.state);
+                        }
+                        println!(
+                            "  {:<14} {:<26} {:>4.1} 学分  成绩 {:>5}  绩点 {}{flags}",
+                            course.course_code,
+                            course.course_name,
+                            course.credits.unwrap_or(0.0),
+                            course.score.as_deref().unwrap_or("—"),
+                            fmt_gpa(course.grade_point)
+                        );
+                        if let Some(detail) = &course.detail {
+                            println!("      构成：{detail}");
+                        }
+                    }
+                }
+            }
+            Ok(true)
+        }
+        EasCommand::Apps => {
+            let items: Vec<serde_json::Value> = zzu_cas::EasApp::ALL
+                .iter()
+                .map(|app| json!({ "key": app.key(), "label": app.label() }))
+                .collect();
+            if json {
+                println!("{}", serde_json::to_string(&items)?);
+            } else {
+                for app in zzu_cas::EasApp::ALL {
+                    println!("{:<22} {}", app.key(), app.label());
+                }
+            }
+            Ok(true)
+        }
+        EasCommand::AppUrl {
+            app,
+            account,
+            device,
+        } => {
+            let app = zzu_cas::EasApp::from_key(&app)
+                .ok_or_else(|| format!("未知教务页面：{app}（用 `eas apps` 查看）"))?;
+            let (cas, _) = cas_login(account, device).await?;
+            let url = cas.eas_app_url(app).await?;
+            if json {
+                println!(
+                    "{}",
+                    json!({ "app": app.key(), "label": app.label(), "url": url })
+                );
+            } else {
+                println!("{}：{url}", app.label());
+            }
+            Ok(true)
+        }
     }
+}
+
+/// 成绩、绩点一类的可选数值统一按两位小数展示。
+fn fmt_gpa(value: Option<f64>) -> String {
+    value.map_or_else(|| "—".to_string(), |value| format!("{value:.2}"))
 }
 
 /// 完成统一身份认证并返回邮箱客户端。

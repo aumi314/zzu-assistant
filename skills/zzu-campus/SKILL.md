@@ -32,6 +32,8 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 查空闲教室（自习 / 找教室） | `zzu-campus eas classrooms --account <账号> [--date YYYY-MM-DD] [--free]` | 是（需登录） |
 | 不知道可选条件，先看校区/楼栋/房型/节次 | `zzu-campus eas classroom-options --account <账号>` | 是（需登录） |
 | 查培养方案完成情况 | `zzu-campus eas plan --account <账号> [--code 01]` | 是（需登录） |
+| 查完整成绩单（绩点 / 排名） | `zzu-campus eas transcript --account <账号>` | 是（需登录） |
+| 学业预警 / 学籍 / 校历等教务页面 | `zzu-campus eas apps` / `eas app-url <key> --account <账号>` | 否（含会话票据） |
 | 查邮箱未读 / 收件箱 | `zzu-campus mail unread` / `mail list --page 1` | 是（需登录） |
 | 取网页版邮箱免登录入口 | `zzu-campus mail url --account <账号>` | 否（含会话票据） |
 | 列可免登录跳转的业务系统 | `zzu-campus sso list` | 是 |
@@ -78,6 +80,8 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `eas classroom-options`：空教室查询的可选条件，返回 `campuses/buildings/roomTypes/floors/units`（节次含起止时间）。
 - `eas classrooms [--date YYYY-MM-DD] [--campus N] [--buildings 1,2] [--room-types 3] [--floors 2,3] [--min-seats N] [--max-seats N] [--free] [--all] [--page N] [--size N]`：空教室查询，日期缺省为东八区今天。`--free` 只保留当天整天空闲的教室；`--all` 抓取全部页（4 路并发，最多 40 页），适合一次给出候选清单。返回 `items[{id,name,campus,buildingId,occupations[{activityName,startTime,endTime}]}]` 与 `totalItems/totalPages`。
 - `eas plan [--code 01]`：培养方案完成情况，按培养类别展开模块树与课程，返回 `cultivateCode/cultivateName/requiredCredits/passedCredits/takingCredits/progressPercent/modules[]`。
+- `eas transcript`：完整成绩单，按学期归并（最新在前），返回 `gpa/rank{rank,total}/earnedCredits/semesters[{id,code,name,startDate,credits,gpa,courses[{courseCode,courseName,credits,score,gradePoint,passed,retake,state}]}]`。未完成评教的课程 `score/gradePoint/passed` 为空，不要当成挂科。
+- `eas apps`：教务单页应用清单（`student_status`、`academic_warnings`、`grades`、`school_calendar` 等 10 项）。`eas app-url <key>` 生成带 `idToken` 的地址，**含会话票据**，只回显给用户本人。
 
 课表与成绩均为只读查询，不涉及扣款；`weekday` 为 1–7（周一至周日），`weekIndex` 为教学周序号。
 

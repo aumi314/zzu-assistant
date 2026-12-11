@@ -100,6 +100,7 @@
         <button class="tab" type="button" role="tab" data-tab="eas">教务</button>
         <button class="tab" type="button" role="tab" data-tab="classroom">空教室</button>
         <button class="tab" type="button" role="tab" data-tab="plan">培养方案</button>
+        <button class="tab" type="button" role="tab" data-tab="transcript">成绩单</button>
         <button class="tab" type="button" role="tab" data-tab="mail">邮箱</button>
         <button class="tab" type="button" role="tab" data-tab="services">服务</button>
       </div>
@@ -370,6 +371,14 @@
         <div id="plan-list" class="plan-list"></div>
       </div>
 
+      <div class="tab-panel" data-panel="transcript" hidden>
+        <div class="inline-actions">
+          <button id="transcript-load" class="secondary-button compact" type="button">查询成绩单</button>
+          <span id="transcript-feedback" class="inline-hint"></span>
+        </div>
+        <div id="transcript-view" class="plan-list"></div>
+      </div>
+
       <div class="tab-panel" data-panel="mail" hidden>
         <div class="inline-actions">
           <button id="mail-unread" class="secondary-button compact" type="button">查询未读</button>
@@ -390,6 +399,8 @@
       <div class="tab-panel" data-panel="services" hidden>
         <p class="privacy-note">借助统一身份认证的会话票据免登录跳转，跳转地址含凭据，请勿分享。</p>
         <ul id="service-list" class="service-list"></ul>
+        <p class="privacy-note">教务页面（学业预警、学籍、校历等）同样借助会话票据免登录打开。</p>
+        <ul id="eas-app-list" class="service-list"></ul>
         <p id="service-feedback" class="inline-hint"></p>
       </div>
 

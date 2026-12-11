@@ -1,4 +1,4 @@
-//! 本科教务（EAMS）客户端：学期、课表、成绩、考试。
+//! 本科教务（EAMS）客户端：学期、课表、成绩单、考试。
 //!
 //! 教务系统不单独登录，直接复用统一身份认证的 `user_token`：请求带上
 //! `Authorization: <userToken>` 与 `Cookie: userToken=<userToken>` 即可。
@@ -268,6 +268,25 @@ impl EasClient {
             .iter()
             .filter_map(parse_grade)
             .collect())
+    }
+
+    /// 查询完整成绩单：按学期归并的成绩、累计绩点与专业年级排名。
+    ///
+    /// 成绩与排名两个接口并发请求；排名接口不可用时只返回成绩部分。
+    ///
+    /// # Errors
+    ///
+    /// 令牌不可用、网络失败或成绩响应无法解析时返回错误。
+    pub async fn transcript(&self) -> Result<crate::transcript::Transcript, CasError> {
+        let (grades, rank) = tokio::join!(
+            self.get("/eams-micro-server/api/v1/grade/student/grades", &[]),
+            self.get("/eams-micro-server/api/v1/grade/student/gpa-rank", &[]),
+        );
+        let grades = grades?;
+        let rank = rank.ok();
+        let empty: Vec<Value> = Vec::new();
+        let entries = grades.as_array().unwrap_or(&empty);
+        Ok(crate::transcript::build_transcript(entries, rank.as_ref()))
     }
 
     /// 查询待考安排（教务只返回尚未结束的考试）。

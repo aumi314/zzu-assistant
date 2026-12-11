@@ -1075,6 +1075,13 @@ async fn eas_plan(app: AppHandle) -> Result<Vec<zzu_cas::ProgramCompletion>, Str
     client.program_completion().await.map_err(|e| e.to_string())
 }
 
+/// 完整成绩单：按学期归并的成绩、累计绩点与专业年级排名。
+#[tauri::command]
+async fn eas_transcript(app: AppHandle) -> Result<zzu_cas::Transcript, String> {
+    let client = ensure_eas(&app).await?;
+    client.transcript().await.map_err(|e| e.to_string())
+}
+
 // ===================== 邮箱 =====================
 
 /// 建立邮箱客户端：须先登录 CAS。
@@ -1156,6 +1163,35 @@ async fn service_link(app: AppHandle, service: String) -> Result<ServiceLink, St
     Ok(ServiceLink {
         key: service.key(),
         label: service.label(),
+        url,
+    })
+}
+
+/// 教务单页应用清单（学业预警、学籍等只在单页应用里提供）。
+#[tauri::command]
+fn eas_app_list() -> Vec<ServiceEntry> {
+    zzu_cas::EasApp::ALL
+        .iter()
+        .map(|app| ServiceEntry {
+            key: app.key(),
+            label: app.label(),
+        })
+        .collect()
+}
+
+/// 生成教务单页应用的免登录地址。
+#[tauri::command]
+async fn eas_app_link(app: AppHandle, app_key: String) -> Result<ServiceLink, String> {
+    let target =
+        zzu_cas::EasApp::from_key(&app_key).ok_or_else(|| format!("未知教务页面：{app_key}"))?;
+    let cas = ensure_cas(&app).await?;
+    if !cas.is_logged_in().await {
+        return Err("请先登录统一身份认证后再打开教务页面。".to_owned());
+    }
+    let url = cas.eas_app_url(target).await.map_err(|e| e.to_string())?;
+    Ok(ServiceLink {
+        key: target.key(),
+        label: target.label(),
         url,
     })
 }
@@ -1250,11 +1286,14 @@ pub fn run() {
             eas_classroom_catalog,
             eas_classrooms,
             eas_plan,
+            eas_transcript,
             mail_unread,
             mail_messages,
             mail_webmail_url,
             service_list,
             service_link,
+            eas_app_list,
+            eas_app_link,
             open_url
         ])
         .setup(|app| {

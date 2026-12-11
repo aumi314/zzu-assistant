@@ -118,6 +118,110 @@ impl Service {
     }
 }
 
+/// 本科教务内的单页应用（`jwxt.zzu.edu.cn/eams-*-app`）。
+///
+/// 这些页面不提供 JSON 接口，只认 `?idToken=<user_token>`。学业预警、学籍等
+/// 仅在单页应用里出现的功能，通过这里产出「交给系统浏览器打开」的地址。
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EasApp {
+    /// 学籍信息。
+    StudentStatus,
+    /// 培养方案完成情况。
+    ProgramCompletion,
+    /// 考试安排。
+    Exams,
+    /// 学业预警。
+    AcademicWarnings,
+    /// 成绩查询。
+    Grades,
+    /// 课表。
+    Timetable,
+    /// 开课查询。
+    CourseOfferings,
+    /// 校历。
+    SchoolCalendar,
+    /// 空闲教室。
+    AvailableClassrooms,
+    /// 教室课表。
+    ClassroomTimetable,
+}
+
+impl EasApp {
+    /// 全部教务页面。
+    pub const ALL: [Self; 10] = [
+        Self::StudentStatus,
+        Self::ProgramCompletion,
+        Self::Exams,
+        Self::AcademicWarnings,
+        Self::Grades,
+        Self::Timetable,
+        Self::CourseOfferings,
+        Self::SchoolCalendar,
+        Self::AvailableClassrooms,
+        Self::ClassroomTimetable,
+    ];
+
+    /// 稳定标识（命令行与前端用）。
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::StudentStatus => "student_status",
+            Self::ProgramCompletion => "program_completion",
+            Self::Exams => "exams",
+            Self::AcademicWarnings => "academic_warnings",
+            Self::Grades => "grades",
+            Self::Timetable => "timetable",
+            Self::CourseOfferings => "course_offerings",
+            Self::SchoolCalendar => "school_calendar",
+            Self::AvailableClassrooms => "available_classrooms",
+            Self::ClassroomTimetable => "classroom_timetable",
+        }
+    }
+
+    /// 中文名称。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::StudentStatus => "学籍信息",
+            Self::ProgramCompletion => "培养方案",
+            Self::Exams => "考试安排",
+            Self::AcademicWarnings => "学业预警",
+            Self::Grades => "成绩查询",
+            Self::Timetable => "课表",
+            Self::CourseOfferings => "开课查询",
+            Self::SchoolCalendar => "校历",
+            Self::AvailableClassrooms => "空闲教室",
+            Self::ClassroomTimetable => "教室课表",
+        }
+    }
+
+    /// 按标识解析。
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|app| app.key() == key.trim().to_ascii_lowercase())
+    }
+
+    fn url(self) -> &'static str {
+        match self {
+            Self::StudentStatus => "https://jwxt.zzu.edu.cn/eams-student-status-app/index.html",
+            Self::ProgramCompletion => {
+                "https://jwxt.zzu.edu.cn/eams-student-plan-complete-app/index.html"
+            }
+            Self::Exams => "https://jwxt.zzu.edu.cn/eams-exam-student-app/index.html",
+            Self::AcademicWarnings => {
+                "https://jwxt.zzu.edu.cn/eams-study-precaution-search-app/index.html"
+            }
+            Self::Grades => "https://jwxt.zzu.edu.cn/eams-student-grade-app/index.html",
+            Self::Timetable => "https://jwxt.zzu.edu.cn/eams-student-course-table-app/index.html",
+            Self::CourseOfferings => "https://jwxt.zzu.edu.cn/eams-lesson-search-app/index.html",
+            Self::SchoolCalendar => "https://jwxt.zzu.edu.cn/eams-school-calendar-app/index.html",
+            Self::AvailableClassrooms => "https://jwxt.zzu.edu.cn/eams-room-occupy-app/index.html",
+            Self::ClassroomTimetable => {
+                "https://jwxt.zzu.edu.cn/eams-room-course-table-app/index.html"
+            }
+        }
+    }
+}
+
 impl CasClient {
     /// 生成业务系统的免登录地址。
     ///
@@ -136,6 +240,19 @@ impl CasClient {
             Service::PresidentMailbox | Service::Ecard => token_url(base, &token),
             _ => cas_login_url(base, &token),
         }
+    }
+
+    /// 生成教务单页应用的免登录地址（`<页面地址>?idToken=<token>`）。
+    ///
+    /// # Errors
+    ///
+    /// 尚未登录或令牌不可用时返回错误。
+    pub async fn eas_app_url(&self, app: EasApp) -> Result<String, CasError> {
+        let token = self.user_token().await?;
+        let mut url =
+            reqwest::Url::parse(app.url()).map_err(|error| CasError::Decode(error.to_string()))?;
+        url.query_pairs_mut().append_pair("idToken", &token);
+        Ok(url.into())
     }
 }
 
@@ -168,6 +285,17 @@ mod tests {
         }
         assert_eq!(Service::from_key(" Library "), Some(Service::Library));
         assert_eq!(Service::from_key("nope"), None);
+    }
+
+    #[test]
+    fn eas_app_keys_round_trip() {
+        for app in EasApp::ALL {
+            assert_eq!(EasApp::from_key(app.key()), Some(app));
+            assert!(!app.label().is_empty());
+            assert!(app.url().starts_with("https://jwxt.zzu.edu.cn/eams-"));
+        }
+        assert_eq!(EasApp::from_key(" Grades "), Some(EasApp::Grades));
+        assert_eq!(EasApp::from_key("nope"), None);
     }
 
     #[test]

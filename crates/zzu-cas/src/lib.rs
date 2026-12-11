@@ -17,6 +17,7 @@ mod mail;
 mod models;
 mod plan;
 mod sso;
+mod transcript;
 
 pub use cashier::{
     PaymentAction, PaymentChannel, PaymentDevice, PaymentField, RechargeConfig, RechargeOrder,
@@ -34,7 +35,8 @@ pub use mail::{
 };
 pub use models::{MfaStatus, PersonalInfo, SmsChallenge, Tokens};
 pub use plan::{PlanCourse, PlanModule, ProgramCompletion, completion_summary};
-pub use sso::Service;
+pub use sso::{EasApp, Service};
+pub use transcript::{CourseGrade, GpaRank, SemesterTranscript, Transcript};
 
 use std::sync::Arc;
 use std::time::Duration;
