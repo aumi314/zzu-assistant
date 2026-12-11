@@ -151,31 +151,23 @@ jobs:
           asset="${{ matrix.tauri_asset }}"
           url="https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v${TAURI_CLI_VERSION}/${asset}"
           install_dir="${RUNNER_TEMP}/tauri-cli"
+          archive="${install_dir}/${asset}"
           mkdir -p "${install_dir}"
-          curl_bin="$(command -v curl || true)"
-          if [ -z "${curl_bin}" ] && [ -x /c/Windows/System32/curl.exe ]; then
-            curl_bin=/c/Windows/System32/curl.exe
-          fi
-          if [ -n "${curl_bin}" ]; then
-            "${curl_bin}" --fail --location --silent --show-error "${url}" --output "${install_dir}/${asset}"
+          if [ "${{ matrix.os }}" = "windows" ]; then
+            # windows-2025 的 Git Bash 既可能缺 curl 也可能缺 unzip，下载与解压统一交给 PowerShell。
+            powershell -NoProfile -Command "\$ErrorActionPreference = 'Stop'; Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${archive}'; Expand-Archive -Force -LiteralPath '${archive}' -DestinationPath '${install_dir}'"
           else
-            # windows-2025 部分镜像的 Git Bash PATH 里没有 curl，退回 PowerShell。
-            powershell -NoProfile -Command \
-              "Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${install_dir}/${asset}'"
+            curl --fail --location --silent --show-error --retry 3 --retry-delay 2 "${url}" --output "${archive}"
+            if [ "${asset##*.}" = "zip" ]; then
+              unzip -q "${archive}" -d "${install_dir}"
+            else
+              tar -xzf "${archive}" -C "${install_dir}"
+            fi
           fi
-          case "${asset}" in
-            *.zip)
-              unzip -q "${install_dir}/${asset}" -d "${install_dir}" || \
-                tar -xf "${install_dir}/${asset}" -C "${install_dir}"
-              ;;
-            *.tgz)
-              tar -xzf "${install_dir}/${asset}" -C "${install_dir}"
-              ;;
-          esac
           cli_path="${install_dir}/cargo-tauri"
-          case "${{ matrix.os }}" in
-            windows) cli_path="${cli_path}.exe" ;;
-          esac
+          if [ "${{ matrix.os }}" = "windows" ]; then
+            cli_path="${cli_path}.exe"
+          fi
           chmod +x "${cli_path}"
           echo "${install_dir}" >> "${GITHUB_PATH}"
           "${cli_path}" --version
