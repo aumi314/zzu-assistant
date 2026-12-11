@@ -1082,6 +1082,34 @@ async fn eas_transcript(app: AppHandle) -> Result<zzu_cas::Transcript, String> {
     client.transcript().await.map_err(|e| e.to_string())
 }
 
+/// 生成课表 iCalendar 文本。
+#[tauri::command]
+async fn eas_ics(app: AppHandle, semester: Option<i64>) -> Result<String, String> {
+    let client = ensure_eas(&app).await?;
+    client
+        .timetable_ics(semester)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 把课表写入下载目录，返回文件路径。
+#[tauri::command]
+async fn eas_export_ics(app: AppHandle, semester: Option<i64>) -> Result<String, String> {
+    let text = eas_ics(app.clone(), semester).await?;
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|e| format!("找不到下载目录：{e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建下载目录：{e}"))?;
+    let name = match semester {
+        Some(id) => format!("zzu-timetable-{id}.ics"),
+        None => "zzu-timetable.ics".to_owned(),
+    };
+    let path = dir.join(name);
+    std::fs::write(&path, text).map_err(|e| format!("写入失败：{e}"))?;
+    Ok(path.display().to_string())
+}
+
 // ===================== 邮箱 =====================
 
 /// 建立邮箱客户端：须先登录 CAS。
@@ -1287,6 +1315,8 @@ pub fn run() {
             eas_classrooms,
             eas_plan,
             eas_transcript,
+            eas_ics,
+            eas_export_ics,
             mail_unread,
             mail_messages,
             mail_webmail_url,

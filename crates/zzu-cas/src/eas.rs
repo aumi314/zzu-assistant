@@ -289,6 +289,27 @@ impl EasClient {
         Ok(crate::transcript::build_transcript(entries, rank.as_ref()))
     }
 
+    /// 把某个学期的课表导出为 iCalendar 文本。
+    ///
+    /// `semester_id` 为空时使用当前学期；停课、调课等异常周次会被跳过。
+    ///
+    /// # Errors
+    ///
+    /// 未登录、教务接口不可用或学期不存在时返回 [`CasError`]。
+    pub async fn timetable_ics(&self, semester_id: Option<i64>) -> Result<String, CasError> {
+        let semester = match semester_id {
+            Some(id) => self
+                .semesters()
+                .await?
+                .into_iter()
+                .find(|semester| semester.id == id)
+                .ok_or_else(|| CasError::InvalidInput(format!("找不到学期 {id}")))?,
+            None => self.current_semester().await?,
+        };
+        let sessions = self.timetable(Some(semester.id), true).await?;
+        Ok(crate::calendar::timetable_to_ics(&semester, &sessions))
+    }
+
     /// 查询待考安排（教务只返回尚未结束的考试）。
     ///
     /// # Errors

@@ -192,6 +192,17 @@ enum EasCommand {
         #[arg(long, help = "包含实验课排课")]
         experiments: bool,
     },
+    #[command(about = "导出课表为 iCalendar（.ics）文件")]
+    Ics {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "学期 ID，缺省为当前学期")]
+        semester: Option<i64>,
+        #[arg(long, help = "写入文件；缺省打印到标准输出")]
+        output: Option<std::path::PathBuf>,
+    },
     #[command(about = "查询成绩（可按学期名过滤）")]
     Grades {
         #[arg(long)]
@@ -927,6 +938,23 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
                     }
                     println!("{}", line.trim_end());
                 }
+            }
+            Ok(true)
+        }
+        EasCommand::Ics {
+            account,
+            device,
+            semester,
+            output,
+        } => {
+            let client = eas_client(account, device).await?;
+            let text = client.timetable_ics(semester).await?;
+            match output {
+                Some(path) => {
+                    std::fs::write(&path, &text)?;
+                    println!("已写入 {}（{} 字节）", path.display(), text.len());
+                }
+                None => print!("{text}"),
             }
             Ok(true)
         }

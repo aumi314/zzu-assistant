@@ -92,6 +92,7 @@
     channelList: document.getElementById('channel-list'),
     easSemester: document.getElementById('eas-semester'),
     easLoadTimetable: document.getElementById('eas-load-timetable'),
+    easExportIcs: document.getElementById('eas-export-ics'),
     easWeek: document.getElementById('eas-week'),
     easTimetableFeedback: document.getElementById('eas-timetable-feedback'),
     easTimetable: document.getElementById('eas-timetable'),
@@ -1147,6 +1148,17 @@
           'success'
         );
       })
+      .catch((error) => setHint(elements.easTimetableFeedback, readErrorMessage(error), 'error'));
+  });
+
+  elements.easExportIcs.addEventListener('click', () => {
+    const semester = elements.easSemester.value ? Number(elements.easSemester.value) : null;
+    setHint(elements.easTimetableFeedback, '导出中…');
+    withOperation(
+      () => invoke('eas_export_ics', { semester }),
+      { reportToMain: false }
+    )
+      .then((path) => setHint(elements.easTimetableFeedback, `已导出到 ${path}`, 'success'))
       .catch((error) => setHint(elements.easTimetableFeedback, readErrorMessage(error), 'error'));
   });
 

@@ -8,6 +8,7 @@
 //! [`EasClient`]（学期、课表、成绩、考试、空教室、培养方案）、[`EcardClient`]（校园卡、电控、
 //! 收银台）、[`MailClient`]（收件箱未读数与摘要），以及 [`Service`]（各业务系统的免登录跳转）。
 
+mod calendar;
 mod cashier;
 mod classroom;
 mod crypto;
@@ -19,6 +20,7 @@ mod plan;
 mod sso;
 mod transcript;
 
+pub use calendar::timetable_to_ics;
 pub use cashier::{
     PaymentAction, PaymentChannel, PaymentDevice, PaymentField, RechargeConfig, RechargeOrder,
 };
