@@ -1,0 +1,208 @@
+# TeishuCan / libzzu 研究笔记与 zzu-assistant 对标
+
+> 研究对象：<https://github.com/Illustar0/TeishuCan>（再见郑大，Kotlin/Compose 跨平台客户端）
+> 及其底层 Rust 库 `libzzu` / `zzu`（`com.illustar0:zzu`）。
+> 目的：给接手 `zzu-assistant`（郑大校园网认证工具）提供技术对标与可落地改造路线。
+
+---
+
+## 1. 三仓关系与架构
+
+```
+            ┌─────────────────────────────┐
+            │ TeishuCan（KMP + Compose）   │  UI/业务/提醒/桌面/移动
+            │  androidApp / composeApp /  │
+            │  desktopApp / iosApp        │
+            └──────────────┬──────────────┘
+                           │ 依赖 com.illustar0:zzu:0.7.0（KMP 绑定）
+            ┌──────────────▼──────────────┐
+            │ zzu-kotlin（KMP bindings）  │  JNA(android/jvm) + cinterop(apple)
+            └──────────────┬──────────────┘
+                           │ JNI/FFM/cinterop → C ABI
+            ┌──────────────▼──────────────┐
+            │ libzzu（Rust crate，cdylib+  │  导出 C ABI（libzzu.h）
+            │ staticlib，crate name zzu） │  + 全平台预编译
+            └──────────────┬──────────────┘
+                           │ 进程内调用
+            ┌──────────────▼──────────────┐
+            │ zzu（异步 Rust 客户端库）    │  auth/eas/ecard/mail/network
+            └─────────────────────────────┘
+```
+
+- **TeishuCan**：GPL-3.0，JetBrains Compose Multiplatform + Miuix 组件库，Metro DI，Ktor。功能面很宽（课表、空教室、校园卡、电控电费、教务、图书馆、邮箱、服务大厅、DeepLink、桌面小组件、上课提醒、App 自更新）。
+- **libzzu**：MIT OR Apache-2.0。`crates/zzu` 是异步 Rust 库；`crates/libzzu` 用 cbindgen 导出 C ABI（`#![forbid(unsafe_code)]`，ABI 版本 5.1）。
+- **zzu-kotlin**：Apache-2.0，KMP 绑定，maven 坐标 `com.illustar0:zzu`，各平台内置预编译原生库（Android 4 ABI 的 .so、JVM 内 mac/linux/win x86_64+aarch64、Apple 内嵌 .a）。
+
+**对 zzu-assistant 的意义**：zzu-assistant 是纯 Rust（`crates/campus` + `crates/cli` + Tauri 2 桌面）。它当前只做了「校园网 Portal 认证」这一条链路，且是**硬编码单点实现**。libzzu 的 `network` 模块已经把这条链路做全（自动探测、XOR、运营商后缀、logout、自助服务踢设备），并额外覆盖 CAS/教务/校园卡/电控/邮箱。**最直接的复用点就是移植 libzzu 的 `crates/zzu/src/network.rs` 到 `crates/campus`。**
+
+---
+
+## 2. libzzu 概览
+
+- workspace：`crates/zzu`（异步库）+ `crates/libzzu`（C ABI），resolver 3，edition 2024，`rust-toolchain = 1.99.1`。
+- 依赖：reqwest 0.13（rustls/cookies/json/query/form/charset/gzip）、jiff 1（内置 tzdb）、rsa 0.10（pkcs1v15）、sm2 0.14、sm4 0.6、ecb 0.2、scraper 0.29、schemars 1、rust_decimal 1.43、icalendar 0.17、tokio 1（rt/sync/time/net）、base64/hex/pem/rand/regex/encoding_rs/serde/serde_path_to_error/thiserror 2/url。
+- release profile：`opt-level="z"`、`lto=true`、`codegen-units=1`（体积优先，适合移动端打包）。
+- feature 划分：`auth`（CAS）、`eas`（依赖 auth，+icalendar）、`ecard`（依赖 auth，+sm2/sm4/ecb/rust_decimal/scraper）、`mail`（依赖 auth）、`network`（**独立，不依赖 CAS**）、`schemars`。默认全开。
+- 构建脚本：`dotnet run --project build -- Check` / `Package --platform <target>`（见 `build/platforms.json`，Cross.toml 处理交叉编译）。
+
+### C ABI（libzzu.h / ABI.md）
+- `zzu_abi_version() = (major<<16)|minor`；SDK 加载时校验 major 相等、minor≥。`#define ZZU_ABI_VERSION_MAJOR 5 / MINOR 1`。
+- 句柄族：`ZzuRuntime`、`ZzuCasClient`、`ZzuEasClient`、`ZzuEcardClient`、`ZzuMailClient`、`ZzuPortalClient`、`ZzuSelfServiceClient`；`ZzuBuffer`（UTF-8 JSON，`zzu_buffer_free` 释放）、`ZzuCall`（取消用）。
+- 每个客户端都有三件套：`zzu_<x>_new(...)`（本地构造，不联网）/ `zzu_<x>_free` / `zzu_<x>_call`（异步，回调在 `zzu-worker` 线程恰好一次）/ `zzu_<x>_call_blocking`（阻塞；禁止在回调线程调用，返回 `ZZU_INVALID_INPUT`）。
+- 本地纯函数：`zzu_timetable_to_calendar`、`zzu_room_id_parse`、`zzu_recharge_order_checkout_url_for`。
+- 状态码：0 OK / 1 INVALID_INPUT / 2 TRANSPORT / 3 HTTP / 4 DECODE / 5 AUTHENTICATION / 6 REMOTE / 7 NOT_FOUND / 8 CRYPTO / 9 RUNTIME / 10 PANIC / 11 UNKNOWN / 12 TIMEOUT / 13 CANCELLED / 14 UNKNOWN_METHOD。错误 JSON 结构 `{status,kind,message,cause,request{method,url,statusCode,errorCode,responseBody}}`。
+- JSON 规范：camelCase 字段、snake_case 枚举；无返回值返回 `null`；空参数传 `NULL`+0 或 `"{}"`（禁 `"null"`）；金额为十进制字符串（元）；日期 `YYYY-MM-DD`；时刻 `HH:MM:SS`；带时区 `2026-10-26T08:00:00+08:00[Asia/Shanghai]`。
+- 关键约束：**Android 上 `zzu_runtime_new` 必须传 `rootCertificatesPem`**（从 AndroidCAStore `system:` 别名拼 PEM），否则返回 `ZZU_INVALID_INPUT`。
+- 会话策略：库内**不后台保活、不隐式重登**（避免挤掉手机端会话），由 SDK 显式 login/reauthenticate。EAS/Ecard/Mail/SelfService 用公平异步读写锁（写操作独占、查询共享）；panic 持锁 → poisoned，后续全返回 `ZZU_PANIC`。
+
+---
+
+## 3. 校园网 Portal 协议（libzzu `network` 全实现）
+
+这是 zzu-assistant 最该直接移植的部分，`crates/zzu/src/network.rs` 已把协议细节全部逆向清楚。
+
+### 3.1 自动探测 `discover_portal_info()`
+1. 用 **IPv4-only 解析器** GET `http://www.bilibili.com`（`Policy::limited(10)`，自建 Ipv4OnlyResolver 防 happy-eyeballs 走 IPv6 让 eportal 认错终端）。
+2. 若最终 URL 已是 `https://www.bilibili.com` → 说明已联网，返回 `Error::remote("未发现校园网认证重定向，可能已经联网")`。
+3. 从重定向 URL 的 query 取 `userip` / `wlanuserip` = 终端内网 IP。
+4. GET `{origin}/a41.js`（UTF-8 失败退 GBK）：
+   - 正则 `domainName` → 替换 host；
+   - 正则 `enableHttps` / `epHTTPSPort|enHTTPSPort`（默认 802）/ `epHTTPPort`（默认 801）→ 拼 `portalServerUrl`。
+5. 产出 `PortalInfo{auth_url, portal_server_url, user_ip}`。
+
+### 3.2 登录 `login(account, password, encryption)`
+- 路径 `GET {portalServerUrl}/eportal/portal/login`，query 参数：
+  | 字段 | 值 |
+  |---|---|
+  | callback | `dr1003` |
+  | login_method | `1` |
+  | user_account | `,0,{account}`（融合宽带自己加 `@cmcc/@unicom/@telecom`） |
+  | user_password | `STANDARD base64(password)`（Xor 时另做 XOR） |
+  | wlan_user_ip | user_ip |
+  | wlan_user_ipv6 | 空 |
+  | **wlan_user_mac** | **`000000000000`**（libzzu 用固定值，**不是**跳转里的真实 MAC） |
+  | wlan_vlan_id | `0` |
+  | wlan_ac_ip / wlan_ac_name | 空 |
+  | authex_enable | 空 |
+  | jsVersion | **`4.2.2`** |
+  | terminal_type | **`3`** |
+  | lang | `zh-cn` |
+  | encrypt | Xor 时为 `1`，否则省略 |
+  | v | `rand(500..=10499)` |
+- 解析 JSONP `dr1003({...})`，**成功判定 `result == 1`**。
+
+### 3.3 下线 `logout()`
+- 路径 `GET /eportal/portal/logout`，`callback=dr1004`，`user_account="drcom"`，`user_password="123"`，`ac_logout=1`，`register_mode=1`，其余同 login。
+- **无需账号密码**即可下线当前 user_ip。
+
+### 3.4 运营商列表 `isps()`
+- `GET /eportal/portal/page/loadConfig` → `{program, page}` → `GET /eportal/extern/{program}/{page}/hipad.js`（GBK）→ 正则取 `bodyContent` → scraper 解析 `select[name=ISP_select] option`（跳过 `-1`）→ `{name, suffix}`。
+
+### 3.5 XOR 加密 `encode_portal_field(user_ip, encryption, text)`
+- key = user_ip 各字符的码位折叠 XOR；每个明文字符 → `{:02x}` 与 key 异或；字段 >512 报错。
+
+### 3.6 自助服务 `SelfServiceClient`
+- `GET /Self/login/` 拿 `checkcode` → `GET /Self/login/randomCode?t=` → `POST /Self/login/verify` 表单（账号密码+验证码）→ 判断 URL 是否含 `dashboard`。
+- `online_devices` = `GET /Self/dashboard/getOnlineList?...`；`kick_device` = `GET /Self/dashboard/tooffline?sessionid=`；`logout` = `GET /Self/login/logout`。
+
+### 3.7 zzu-assistant 当前实现 vs libzzu 差距
+| 能力 | zzu-assistant（现状） | libzzu |
+|---|---|---|
+| portal 地址 | **硬编码** `portal1.zzu.edu.cn:802` | a41.js 动态探测 domainName/端口 |
+| 跳转校验 | 固定 `172.16.4.14/a79.htm` | 从 bilibili 重定向动态取 user_ip |
+| jsVersion / terminal_type | `4.1.3` / `1` | `4.2.2` / `3` |
+| wlan_user_mac | 取跳转 MAC | 固定 `000000000000` |
+| XOR 加密 | 无 | 有 |
+| 运营商后缀 | 无 | `isps()` + 手动 `@cmcc` 等 |
+| logout 下线 | 无 | 有 |
+| 自助服务踢设备 | 无 | 有 |
+| CAS/MFA/教务/校园卡/电控/邮箱 | 无 | 全套 |
+
+> 结论：zzu-assistant 想从「只认一个 portal」升级为「任意郑大网络环境可用 + 多设备管理」，直接移植 `network.rs` 即可补齐前 8 项。CAS/教务等属于产品扩张，另行规划。
+
+---
+
+## 4. CAS 统一身份认证（libzzu `auth`）
+
+### 4.1 常量
+- `CAS_URL = https://cas.s.zzu.edu.cn`；`AUTHX_URL = https://authx-service.s.zzu.edu.cn`；`APP_AGENT = "SWSuperApp/1.1.1()"`。
+- INFO `…/personal/api/v1/personal/me/user`；EMAIL `https://service.s.zzu.edu.cn/portalApi/api/open/email/login`。
+- SSO 目标：PRESIDENT_MAILBOX / ECARD(`host=11&org=2`) / LIBRARY / LIBRARY_RESERVATION(`order.lib…/v4/login/cas`) / LEAVE / SPORTS_VENUE / DIGITAL_LOGISTICS / ONLINE_SERVICE_HALL。
+
+### 4.2 登录流程
+1. `tokens.is_reusable()`：user_token exp > now+900s 且 refresh_token 未过期，则直接复用。
+2. `detect_mfa`：`POST /token/mfa/detect`，带 **RSA 加密**（PKCS1v15 + `"__RSA__"+base64`）的 username/password + device_id → 若 `need && !verified` 返回 `MfaRequired`。
+3. `public_key`：`GET /token/jwt/publicKey`（UA `okhttp/3.12.1`）。
+4. `POST /token/password/passwordLogin?app_id=com.supwisdom.zzu&os_type=android&geo=&device_id=&client_id=&mfa_state=`，body = 加密凭据。
+5. 响应 `data.code` 取 `id_token`(userToken)、`refresh_token`；校验 JWT。密码错误靠响应 body `message=="Bad credentials"` 判 `InvalidCredentials`。
+
+### 4.3 短信 MFA
+- `prepare_sms`：`GET /token/mfa/initByType/securephone?state=` → `{gid, secure_phone, attest_server_url}`。
+- `send_sms`：`POST {attest}/api/guard/securephone/send` body `{gid}`。
+- `verify_sms`：`POST {attest}/api/guard/securephone/valid` body `{gid, code}`，返回 `status==2` 视为通过；然后需再 `login`。
+
+### 4.4 SSO 跳转
+- Email：带 `Cookie: X-Id-Token` + header 请求 `EMAIL_URL` 取 `Location`；网关有偶发无响应节点，用**阶梯对冲**（1500ms 间隔最多 4 次并发补发）。
+- Library/Leave/SportsV/DigitalLogistics/OnlineServiceHall：本地拼 `{CAS}/cas/login?service=&idToken=`。
+- PresidentMailbox/Ecard：拼 `token=`；UndergradEas：拼 `idToken=`。
+
+### 4.5 其它
+- `user_info` → `PersonalInfo{uid,name,identity_type_name,identity_type_id,organization_name,organization_id}`。
+- `set_device_trust(device_id, trusted)` → `PUT …/trustUsedAgent`（响应字段拼写是 `acknowleged`）。
+- `logout()` 仅清本地会话。
+
+---
+
+## 5. 教务 / 校园卡 / 邮箱（产品扩张参考）
+
+| 模块 | base | 关键方法 | 要点 |
+|---|---|---|---|
+| **EAS 教务** | `https://jwxt.zzu.edu.cn` | semesters / current_semester / timetable{semesterId?,includeExperiments?} / transcript / exams / program_completion / classroom_catalog / classroom_occupancies(page…) | 课程模型 `Course{id,code,name_zh,credits,…}`、`PeriodInfo`；空教室分页并发（默认 8，整校约 1658 间，注意 15s 时限）；`zzu_timetable_to_calendar` 导出 .ics |
+| **Ecard 校园卡/电控** | `https://ecard.v.zzu.edu.cn/server` | login / balance / payment_code / transactions / locations / energy_account / remaining_energy / recharge_energy / create_recharge_order / payment_channels / prepare_payment | **SM2+SM4** 加密：随机 SM4 key，SM2 公钥加密 key（header `X-Sm4-Key`），响应 SM4 解密；会话 45 分钟阈值；电控 room 格式 `area-building--level-room` |
+| **Mail 邮箱** | `https://mail.v.zzu.edu.cn/coremail/s/json` | login(换 sid) / webmail_url / unread_count / messages{page,pageSize} | Coremail JSON 协议 `func=mbox:listMessages`；sid 会话 20 分钟并自动重试一次；读信跳网页版 |
+
+---
+
+## 6. 对 zzu-assistant 的落地改造路线
+
+### P0：把校园网链路做全（移植 network.rs）——✅ 已落地
+1. 在 `crates/campus` 新增 `portal.rs`，移植 discover / login / logout / isps / XOR / SelfService。
+2. `CampusClient` 改为：先 `discover()` 拿 portal 地址与 user_ip，再 login；失败回退旧的硬编码地址做兼容。
+3. 参数对齐 libzzu：`jsVersion=4.2.2`、`terminal_type=3`、`wlan_user_mac=` 可配置（默认跳转 MAC 或 `000000000000`）。
+4. 桌面 UI 增加：运营商选择、手动下线、在线设备列表、踢设备。
+5. 保留 Zeroize 凭据、系统凭据库、REJECTION_COOLDOWN 等既有优点。
+
+### P1：接入 CAS（可选，为多服务铺路）——✅ 已落地
+- 把 libzzu `auth.rs` 的 RSA 登录 + MFA 流程移植为 `crates/campus` 的 `cas` 模块；凭据同样进凭据库。
+- 提供 `user_info` 展示姓名/院系，替代纯学号展示。
+
+### P2：功能扩张（按需求取舍）——部分落地
+- 校园卡余额、宿舍电量（高频刚需，复用 ecard SM2/SM4）；课表（复用 eas + .ics 导出）。
+
+### 工程注意
+- reqwest 升到 0.13 + rustls（与 libzzu 对齐）；edition 2024 / toolchain 1.99 已是 zzu-assistant 现状。
+- Linux/macOS 的 `--interface` 绑定源地址能力 libzzu 用 `sourceAddress: user_ip|system` 表达，移植时保留 zzu-assistant 现有 `.interface()` 作为 system 模式。
+- 若走「直接依赖 libzzu C ABI」而非移植源码：zzu-assistant 作为 Rust 项目更适合**直接移植源码**（同语言、免 FFI、可裁剪 feature），不建议为单一 campus 模块引入 C ABI 层。
+
+## 7. 落地进度对照（截至本次接手）
+
+| 能力 | 状态 | 代码位置 | 验证方式 |
+|---|---|---|---|
+| portal 自动探测（a41.js → domainName/端口） | ✅ | `crates/campus/src/portal.rs` | 本地 stub server 单测 |
+| 强制门户识别 + 登录（4.2.2 / terminal_type=3 / MAC 可配） | ✅ | `crates/campus/src/client.rs` | stub server 单测（19 项） |
+| XOR 加密登录 | ✅ | `crates/campus/src/crypto.rs` | 单测 |
+| 运营商列表 isps() | ✅ | `crates/campus/src/portal.rs` | stub server（GBK hipad.js） |
+| 下线 logout / 自助服务踢设备 | ✅ | `crates/campus/src/self_service.rs` | stub server + 桌面端实跑 |
+| CAS 登录 + RSA + 短信 MFA | ✅ | `crates/zzu-cas/src` | stub server 单测（26 项） |
+| 校园卡余额 / 账单 / 校园码 | ✅ | `crates/zzu-cas/src/ecard.rs` | stub server（SM2/SM4 夹具） |
+| 宿舍电量 / 电费充值（两阶段确认） | ✅ | `crates/zzu-cas/src/ecard.rs` | stub server + 桌面端实跑 |
+| 学校收银台充值（微信/支付宝） | ✅ | `crates/zzu-cas/src/cashier.rs` | 表单解析单测 |
+| 桌面端（Tauri）五个面板 + 托盘 | ✅ | `src-tauri`、`ui` | 真机 UI Automation 冒烟 |
+| CLI（status/login/logout/discover/isps/ac/card） | ✅ | `crates/cli/src/main.rs` | 非交互路径实跑 |
+| 教务 EAS（学期 / 课表 / 成绩 / 考试） | ✅ | `crates/zzu-cas/src/eas.rs` | 响应信封与解析单测（8 项） |
+| 邮箱（Coremail JSON） | ⬜ 未做 | 参考 libzzu `mail.rs` | — |
+| 图书馆 / 预约 / 请假等 SSO 跳转 | ⬜ 未做 | 参考 libzzu `auth.rs` 的 `service_sso_url` | — |
+
+**为什么停在教务只读接口**：空教室（分页并发 + 楼栋/房型筛选）与培养方案、邮箱各自是一个独立大模块（libzzu 对应源码合计 >250KB），且解析强依赖真实响应样本；在没有可用账号的前提下无法做端到端验证，只做 stub 单测的收益低于风险。这些留作后续独立迭代。
+
+**已知未验证项**：所有网络协议实现均按 libzzu 源码规格 + 本地 stub server 单测验证，**未用真实账号对线上服务跑通**。首次用真实账号验证时优先看 `crates/zzu-cas/src/ecard.rs` 的字段映射（尤其 `energy_account` 的 `unitPrice` / `electricityBalance` 在不同房间类型下可能缺失）。

@@ -1,6 +1,8 @@
 # zzu-assistant · 郑大助手
 
-在 macOS、Windows 和 Linux 上检查郑大校园网认证状态。登录过期时，可以手动重连，也可以让助手在后台自动重登。这是个人开源项目，与郑州大学官方无隶属关系。
+在 macOS、Windows 和 Linux 上检查、恢复郑大校园网认证，并管理郑大统一身份认证（CAS）下的校园卡与电控账务；同时以**命令行 + JSON** 的形式向 AI Agent（Claude Code、Codex、Cursor 等）开放这些能力，让模型可以直接查询网络状态、恢复认证、注销会话、枚举运营商选项、查余额与账单。这是个人开源项目，与郑州大学官方无隶属关系。
+
+> 设计取向：**电脑端面向 AI 接入与自动化**（CLI / 结构化 JSON / 语义化退出码），**图形与交互面向人**（桌面端的托盘与自动重连、后续手机端）。核心协议只写一次，两端共用。
 
 ## 桌面使用
 
@@ -9,20 +11,84 @@
 1. 连接郑州大学校园网，打开 **郑大助手**。
 2. 输入校园网账号和密码，点击 **保存凭据**。出现 **需要登录** 时，点击 **立即重连**。
 3. 打开 **自动重连** 后，助手每约五分钟检查一次。**开机自启** 会在登录系统后启动助手。关闭主窗口会保留托盘，退出可通过托盘菜单完成。
+4. **校园卡** 标签页用统一身份认证登录后，可以查卡余额、宿舍电量、楼栋房间树、消费账单、在线校园码，并给电费充值或走网页收银台充值。
+5. **教务** 标签页同样复用统一身份认证会话，可以看学期、按周看课表、查成绩与待考安排。
+
+### 资金类操作的边界
+
+电费充值与网页充值会真实扣款，因此做了三层限制：
+
+- **二次确认**：桌面端先向服务端核对房间与账户（`ecard_prepare_energy_recharge`），把扣款摘要显示出来，用户在 120 秒内确认才真正提交；超时票据作废。
+- **结果不确定即报不确定**：扣款请求发出后若网络中断或响应无法解密，界面提示「支付结果未知」，要求先刷新余额或查看账单再决定是否重试，不做自动重试，避免重复扣款。
+- **支付密码不落盘**：支付密码只在内存中随票据存活，确认后立即丢弃；桌面端不保存支付密码。
 
 发布工作流为 Windows x64、macOS Apple silicon 和 Intel、Linux x64 生成安装包。macOS 和 Windows 的签名需要发布者提供签名证书。Linux 桌面需要可用的 Secret Service，例如已解锁的 GNOME Keyring。托盘由桌面环境提供。
 
-助手只在识别到郑大校园网认证跳转后，通过校方 HTTPS 门户提交账号密码。凭据保存在本机系统凭据库。自动登录被门户拒绝时，后台重试暂停一小时，更新凭据或手动重连可以立即验证。
+助手先探测强制门户、识别到郑大认证跳转后，才经校方 HTTPS 门户提交账号密码；登录成功以真实连通性复验为准。凭据保存在本机系统凭据库。自动登录被门户拒绝时，后台重试暂停一小时，更新凭据或手动重连可以立即验证。
 
-## 命令行
+## 命令行（面向人，也面向 AI Agent）
 
 ```sh
-zzu-campus status
-zzu-campus login
-zzu-campus --interface wlp2s0 status
+zzu-campus status            # 检查状态；在线 0，需认证 2，失败 1
+zzu-campus login             # 需要认证时交互输入账号登录
+zzu-campus logout            # 注销当前终端在线会话（无需账号密码）
+zzu-campus discover          # 探测当前网络的郑大认证门户地址
+zzu-campus isps              # 查询门户提供的运营商选项
+zzu-campus --interface wlp2s0 status   # Linux / macOS 多网卡指定出口
+
+# 统一身份认证（CAS）：校园卡 / 电控的前置登录
+zzu-campus ac login --account 2021000101     # 触发短信 MFA 时交互输入验证码
+zzu-campus ac info  --account 2021000101     # 查询个人信息
+
+# 校园卡与电控（同样走 CAS 会话）
+zzu-campus card balance --account 2021000101            # 卡余额
+zzu-campus card rooms   --account 2021000101            # 楼栋 → 楼层 → 房间
+zzu-campus card energy  --account 2021000101 --room 12-301   # 宿舍电量
+zzu-campus card bill    --account 2021000101 --from 2026-11-01 --to 2026-11-30
+zzu-campus card code    --account 2021000101            # 在线校园码（含支付凭据）
+zzu-campus card recharge --account 2021000101 --room 12-301 --amount 10 --yes
+
+# 教务（EAS）：课表 / 成绩 / 考试，复用同一 CAS 会话
+zzu-campus eas semesters --account 2021000101            # 可见学期
+zzu-campus eas timetable --account 2021000101 --week 12  # 课表，可按学期与教学周过滤
+zzu-campus eas grades    --account 2021000101 --semester 2025-2026
+zzu-campus eas exams     --account 2021000101            # 待考安排
 ```
 
-`login` 在确认需要郑大认证后提示输入账号和密码。`--interface` 用于 Linux 和 macOS 的多网卡场景，选择实际连接校园网的网络接口。`status` 在线返回 `0`，收到非在线状态返回 `2`，探测或参数失败返回 `1`。
+### 给 AI Agent 用：`--json`
+
+任何命令加 `--json` 都会输出单行结构化 JSON，便于模型解析与编排：
+
+```sh
+$ zzu-campus status --json
+{"detail":"网络已连通。","ok":true,"status":"online"}     # 退出码 0
+
+$ zzu-campus discover --json
+{"error":"未发现校园网认证重定向，当前可能已联网。","ok":false}  # 退出码 1
+
+$ zzu-campus isps --json
+[{"name":"校园网","suffix":""},{"name":"中国移动","suffix":"@cmcc"}]
+```
+
+约定：
+
+- **`ok` 恒存在**：成功为 `true`，失败为 `false` 且带 `error`/`detail`。
+- **退出码语义化**：在线 / 操作成功 `0`，需要认证（非在线）`2`，探测或参数失败 `1`。AI 可据此分支，无需解析文本。
+- **账号支持运营商后缀**：`2021000101@cmcc`，登录时原样透传。
+- **密码不落 JSON**：`--json` 输出永不包含密码或凭据；`login` 仍需交互终端输入。
+- **扣款必须显式确认**：`card recharge` 非交互环境要带 `--yes`，交互终端要手输 `yes`；支付密码只在终端输入，不落盘。
+
+### 当前范围
+
+已实现：校园网认证全链路（探测 / 登录 / 下线 / 运营商 / 自助服务踢设备）、统一身份认证（含短信 MFA）、校园卡与电控（余额、账单、校园码、电费充值、网页收银台）、教务（学期 / 课表 / 成绩 / 考试）。
+
+尚未实现：教务的空教室与培养方案、邮箱、图书馆等 CAS 下游服务。协议规格已整理在 [`docs/teishucan-libzzu-study.md`](docs/teishucan-libzzu-study.md)，留作后续迭代。
+
+### 搭配 Agent Skill
+
+仓库提供 [`skills/zzu-campus/SKILL.md`](skills/zzu-campus/SKILL.md)，把上述命令封装成可直接挂载给 Claude Code / Codex 的技能，模型据此知道何时、如何调用 `zzu-campus`。参照抖音 `douyin-open-cli`、飞书 `lark-cli` 的做法：**CLI 全 JSON 返回 + 配套 Skill**，模型零适配即可读取与编排。
+
+## 无桌面 Linux
 
 无桌面的 Linux 可以使用 systemd 用户服务运行 `watch`。把 `zzu-campus` 放到 `~/.local/bin`，再生成仅供本机用户服务使用的凭据。
 
@@ -59,10 +125,18 @@ systemctl --user enable --now zzu-campus.service
 使用 Rust 1.94 或更新版本。桌面端需要相应平台的 Tauri 2 构建工具和系统依赖，Linux 另需 `libdbus-1-dev`。界面是静态 HTML、CSS 和 JavaScript，无需前端打包。
 
 ```sh
-cargo test --locked -p zzu-campus -p zzu-campus-cli
-cargo run --locked -p zzu-campus-cli -- status
-cargo run --locked -p zzu-campus-desktop
+cargo test -p zzu-campus -p zzu-campus-cli -p zzu-cas
+cargo run -p zzu-campus-cli -- status --json
+cargo run -p zzu-campus-desktop
 cargo tauri build
 ```
 
-测试用本地模拟门户覆盖跳转识别、认证请求和连通性复验。安装包构建通过后，仍需在真实 `ZZU-WLAN` 上分平台验证掉线重登。
+### 实现结构
+
+- `crates/campus`（`zzu-campus`）：校园网协议核心，分 `portal`（门户探测与 `a41.js` 解析）、`crypto`（XOR 查询编码）、`session`（重定向会话解析）、`client`（探测/登录/下线/运营商）、`self_service`（自助服务在线设备与强制下线）。
+- `crates/zzu-cas`：郑州大学统一身份认证（CAS）客户端 —— RSA 加密登录、短信多因素认证（MFA）、设备信任、令牌管理与个人信息；`ecard`（校园卡余额、楼栋房间树、电量、账单、校园码、电费充值）、`eas`（教务学期、课表、成绩、考试）、`cashier`（网页充值下单、收银台渠道与支付动作）、`crypto`（SM2/SM4 报文加密）。
+- `crates/cli`（`zzu-campus-cli`）：`zzu-campus` 命令行，含 `--json` 与语义化退出码；`ac`、`card`、`eas` 子命令组对接统一身份认证、校园卡与教务。
+- `src-tauri`：Tauri 2 桌面端（托盘、自动重连、开机自启、校园卡与教务面板）与静态 UI。
+- `third_party/libzzu`：上游 [Illustar0/libzzu](https://github.com/Illustar0/libzzu) 的只读源码快照（MIT OR Apache-2.0，`v0.8.1` / `2f9428b`），仅作协议参照，已从工作区排除、不参与构建；详见 [`third_party/libzzu/VENDOR.md`](third_party/libzzu/VENDOR.md)。
+
+测试用本地 stub 门户覆盖门户探测、认证参数（零 MAC、`jsVersion=4.2.2`、`terminal_type=3`）、XOR 编码、下线、运营商解析与连通性复验；`zzu-cas` 侧覆盖 RSA/SM2 报文、金额与日期校验、收银台支付动作解析（重定向与表单提交）。安装包构建通过后，仍需在真实 `ZZU-WLAN` 上分平台验证掉线重登，并用小额金额验证一次真实充值链路。

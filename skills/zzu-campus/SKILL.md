@@ -1,0 +1,110 @@
+---
+name: zzu-campus
+description: Use when the user needs to check, restore, or manage Zhengzhou University (郑大 / ZZU) campus network authentication — running `zzu-campus` to read whether they are online, log back in when the session expired, log out the current terminal, discover the school portal address, or list ISP (carrier) account options; and when the user asks about their campus card balance, dorm electricity/电费, consumption bills, dynamic payment code, or electricity top-up under the ZZU unified authentication (CAS). Triggers include campus network disconnected, campus WiFi login expired, "校园网", "认证", "重连", "登陆校园网", "郑大网络", "查认证状态", "校园卡", "卡余额", "宿舍电费", "电量", "账单", "付款码", "充电费", "教务", "课表", "成绩", "考试", "待考". All commands may be run with `--json` for structured output an agent can parse.
+---
+
+# zzu-campus — 郑州大学校园网认证（面向 AI Agent）
+
+`zzu-campus` 是郑大校园网（Dr.COM eportal）的命令行客户端。它先探测强制门户，确认存在郑大认证跳转后才经校方 HTTPS 门户提交凭据；登录成功以真实连通性复验为准。所有命令都支持 `--json`，返回单行结构化 JSON，并带语义化退出码，可供 Agent 直接读写与编排。
+
+For a plain status question, run `zzu-campus status --json` and report the result. Only log in, log out, or change credentials when the user asks for that action.
+
+## 何时用哪个命令
+
+| 用户意图 | 命令 | 只读 |
+|---|---|---|
+| 查是否联网 / 需不需要认证 | `zzu-campus status --json` | 是 |
+| 认证过期，重新登录（需用户提供账号密码） | `zzu-campus login` | 否 |
+| 注销当前终端的在线会话（换号 / 断开） | `zzu-campus logout --json` | 否（有副作用） |
+| 想知道当前门户地址（排查用） | `zzu-campus discover --json` | 是 |
+| 列出运营商选项（移动 / 联通 / 电信） | `zzu-campus isps --json` | 是 |
+| 统一身份认证登录（教务/校园卡/邮箱的前置总开关） | `zzu-campus ac login --account <账号>` | 否 |
+| 查个人信息（姓名 / 身份 / 单位） | `zzu-campus ac info --account <账号>` | 是（需登录） |
+| 查校园卡余额 | `zzu-campus card balance --account <账号>` | 是（需登录） |
+| 查宿舍电量 / 电费 | `zzu-campus card energy --account <账号> [--room 12-301]` | 是（需登录） |
+| 不知道房间号，先列楼栋房间 | `zzu-campus card rooms --account <账号> [--parent <编号>]` | 是（需登录） |
+| 查消费/充值账单 | `zzu-campus card bill --account <账号> --from 2026-11-01 --to 2026-11-30` | 是（需登录） |
+| 生成在线校园码（动态付款码） | `zzu-campus card code --account <账号>` | 否（含支付凭据） |
+| 电费充值（真实扣款） | `zzu-campus card recharge --account <账号> --room <房间> --amount <元> --yes` | 否（扣款） |
+| 查学期 / 课表 | `zzu-campus eas semesters` / `eas timetable --account <账号> [--week N]` | 是（需登录） |
+| 查成绩 | `zzu-campus eas grades --account <账号> [--semester 2025-2026]` | 是（需登录） |
+| 查待考安排 | `zzu-campus eas exams --account <账号>` | 是（需登录） |
+
+## 统一身份认证（CAS）
+
+`zzu-campus ac` 一族命令对接郑大统一身份认证（`cas.s.zzu.edu.cn`）：
+
+- `ac login --account <账号> [--device <设备ID>]`：账号密码走 RSA 加密提交；若账号/设备需要短信 MFA，会自动发送验证码并交互提示输入，随后完成登录并尽力返回个人信息。账号可带运营商后缀。
+- `ac send-sms --account <账号>`：只输出脱敏安全手机号并发送短信验证码，供分步 MFA 流程使用。
+- `ac info --account <账号>`：登录后查询个人信息（`--json` 输出 `uid/name/identityTypeName/organizationName` 等）。
+
+**令牌策略**：客户端不后台保活、不用缓存密码隐式重登（避免挤掉手机端 App 的登录态）；重登须显式触发。密码只在交互终端输入，`--json` 永不回传密码。
+
+## 校园卡与电控（`card`）
+
+`zzu-campus card` 一族命令复用同一套 CAS 登录（`--account` 必填，密码在交互终端输入）：
+
+- `card balance`：卡余额，`--json` 返回 `{"ok":true,"action":"balance","balance":123.45}`。
+- `card energy [--room 12-301]`：宿舍电量与电费；不给 `--room` 时用校园卡绑定的默认房间。返回 `room/roomName/remainingEnergy/unitPrice/electricityBalance/cardBalance/status`。
+- `card rooms [--parent <编号>]`：逐层列出楼栋 → 楼层 → 房间，返回 `{编号: 名称}`；确定房间号后再查电量或充值。
+- `card bill --from YYYY-MM-DD --to YYYY-MM-DD [--kind consumption|recharge|subsidy] [--page N] [--size N]`：账单流水。上游不返回总数，返回条数少于 `--size` 即末页。
+- `card code`：在线校园码（动态付款码）。**输出含实时支付凭据**，只回显给用户本人，不要写进日志、提交或聊天记录；默认 60 秒刷新。
+- `card recharge --room <房间> --amount <元> --yes`：电费充值，**真实扣款**。
+
+**扣款规则（务必遵守）**：
+
+1. 未经用户明确同意，不要执行 `card recharge`；执行前先把「房间 + 金额 + 从卡余额扣款」讲清楚。
+2. 非交互环境必须显式 `--yes`；交互终端会要求输入 `yes` 二次确认。
+3. 校园卡支付密码只在交互终端输入，**不要索取、不要代填、不要落盘**。
+4. 若返回错误提示支付结果未知，**不要自动重试**；先 `card balance` 或 `card bill` 核对是否已扣款，再决定下一步。
+5. 金额上限 1000 元，最多两位小数。
+
+## 教务（`eas`）
+
+`zzu-campus eas` 一族复用同一套 CAS 会话（`--account` 必填，密码在交互终端输入；`--device` 可固定设备 ID，避免重复触发 MFA）：
+
+- `eas semesters`：可见学期，按 id 倒序，`--json` 返回 `[{id,code,nameZh,schoolYear,startDate,endDate,weekIndices}]`。
+- `eas timetable [--semester <id>] [--week N] [--experiments]`：课表。不给 `--semester` 取当前学期，`--week` 只留该教学周，`--experiments` 附带实验课。返回 `classId/courseName/teacher/place/weekIndex/weekday/startUnit/endUnit/startTime/endTime/state` 等。
+- `eas grades [--semester <关键词>]`：成绩，可按学期名称关键词过滤，返回 `courseName/credits/score/gp/studyType`。
+- `eas exams`：待考安排，已排定的在前，返回 `date/startTime/endTime/place/seatNumber`。
+
+课表与成绩均为只读查询，不涉及扣款；`weekday` 为 1–7（周一至周日），`weekIndex` 为教学周序号。
+
+## 结构化输出约定
+
+- **`ok` 恒存在**：成功 `true`；失败 `false` 且带 `error` 或 `detail`。
+- **退出码**：`0` = 在线 / 操作成功；`2` = 需要认证（非在线）；`1` = 探测或参数失败。据此分支，不必解析文本。
+- **`status` 命令的 `status` 字段**：`online` / `login_required` / `other_portal` / `unavailable`。
+- **账号可带运营商后缀**：如 `2021000101@cmcc`，登录时原样透传。
+- **永不回传密码**：`--json` 输出不含任何凭据；`login` 必须在交互终端里输入账号密码，不要尝试在非 TTY 环境代填。
+
+## 典型调用
+
+```sh
+# 只读检查
+zzu-campus status --json
+# → {"detail":"网络已连通。","ok":true,"status":"online"}           退出码 0
+# → {"detail":"郑大校园网需要认证。","ok":true,"status":"login_required"} 退出码 2
+
+# 已联网时 discover 会报“未发现认证重定向”
+zzu-campus discover --json
+# → {"error":"未发现校园网认证重定向，当前可能已联网。","ok":false}   退出码 1
+
+# 运营商列表
+zzu-campus isps --json
+# → [{"name":"校园网","suffix":""},{"name":"中国移动","suffix":"@cmcc"}]
+```
+
+## 引导用户的规则
+
+1. **先 status 再动作**：在 `login` / `logout` 之前先 `status --json` 确认确实是 `login_required`，避免无谓操作。
+2. **login 需要用户在场**：`login` 会交互提示输入账号和密码；提醒用户在终端里亲自输入。不要在自动化链路里尝试传密码。
+3. **logout 有副作用**：注销会把当前终端踢下线，先向用户确认意图。
+4. **被拒冷却**：后台 `watch` 模式在门户拒绝登录后会冷却一小时；手动 `login` 不受此限，可立即重试。
+5. **多网卡**：Linux / macOS 若探测到错误出口，用 `--interface <网卡名>` 指定真正连接校园网的接口。
+
+## 平台备注
+
+- Windows / macOS / Linux 均可用 CLI。`--interface` 仅 Linux / macOS 支持。
+- 桌面端（Tauri）用于人机交互：托盘、自动重连、开机自启，凭据存系统凭据库。
+- 无桌面 Linux 用 `watch` 子命令配合 systemd 用户服务与 `systemd-creds` 加密凭据。
