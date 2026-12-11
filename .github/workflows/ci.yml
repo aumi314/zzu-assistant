@@ -152,10 +152,21 @@ jobs:
           url="https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v${TAURI_CLI_VERSION}/${asset}"
           install_dir="${RUNNER_TEMP}/tauri-cli"
           mkdir -p "${install_dir}"
-          curl --fail --location --silent --show-error "${url}" --output "${install_dir}/${asset}"
+          curl_bin="$(command -v curl || true)"
+          if [ -z "${curl_bin}" ] && [ -x /c/Windows/System32/curl.exe ]; then
+            curl_bin=/c/Windows/System32/curl.exe
+          fi
+          if [ -n "${curl_bin}" ]; then
+            "${curl_bin}" --fail --location --silent --show-error "${url}" --output "${install_dir}/${asset}"
+          else
+            # windows-2025 部分镜像的 Git Bash PATH 里没有 curl，退回 PowerShell。
+            powershell -NoProfile -Command \
+              "Invoke-WebRequest -UseBasicParsing -Uri '${url}' -OutFile '${install_dir}/${asset}'"
+          fi
           case "${asset}" in
             *.zip)
-              unzip -q "${install_dir}/${asset}" -d "${install_dir}"
+              unzip -q "${install_dir}/${asset}" -d "${install_dir}" || \
+                tar -xf "${install_dir}/${asset}" -C "${install_dir}"
               ;;
             *.tgz)
               tar -xzf "${install_dir}/${asset}" -C "${install_dir}"
