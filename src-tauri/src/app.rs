@@ -995,6 +995,193 @@ async fn eas_exams(app: AppHandle) -> Result<Vec<zzu_cas::ExamEntry>, String> {
     client.exams().await.map_err(|e| e.to_string())
 }
 
+// ===================== 空教室 / 培养方案 =====================
+
+/// 教室查询的可选条件（校区、楼栋、房型、楼层、节次）。
+#[tauri::command]
+async fn eas_classroom_catalog(app: AppHandle) -> Result<zzu_cas::ClassroomCatalog, String> {
+    let client = ensure_eas(&app).await?;
+    client.classroom_catalog().await.map_err(|e| e.to_string())
+}
+
+/// 空教室查询；`date` 省略时取东八区今天，`all` 为真时抓取全部页。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn eas_classrooms(
+    app: AppHandle,
+    date: Option<String>,
+    campus: Option<i64>,
+    buildings: Option<Vec<i64>>,
+    room_types: Option<Vec<i64>>,
+    floors: Option<Vec<i32>>,
+    min_seats: Option<u32>,
+    max_seats: Option<u32>,
+    free: Option<bool>,
+    all: Option<bool>,
+    page: Option<u32>,
+    size: Option<u32>,
+) -> Result<zzu_cas::ClassroomPage, String> {
+    let client = ensure_eas(&app).await?;
+    let mut query = zzu_cas::ClassroomQuery::new(date.unwrap_or_else(zzu_cas::today));
+    query.campus_id = campus;
+    query.building_ids = buildings.unwrap_or_default();
+    query.room_type_ids = room_types.unwrap_or_default();
+    query.floors = floors.unwrap_or_default();
+    query.min_seats = min_seats;
+    query.max_seats = max_seats;
+    query.page = page.unwrap_or(1);
+    query.page_size = size.unwrap_or(zzu_cas::DEFAULT_CLASSROOM_PAGE_SIZE);
+
+    let (items, total_items, total_pages, page_size) = if all.unwrap_or(false) {
+        let items = client
+            .classroom_occupancies_all(&query)
+            .await
+            .map_err(|e| e.to_string())?;
+        let count = u32::try_from(items.len()).unwrap_or_default();
+        (items, count, 1, count.max(1))
+    } else {
+        let result = client
+            .classroom_occupancies(&query)
+            .await
+            .map_err(|e| e.to_string())?;
+        (
+            result.items,
+            result.total_items,
+            result.total_pages,
+            result.page_size,
+        )
+    };
+    let items = if free.unwrap_or(false) {
+        items
+            .into_iter()
+            .filter(zzu_cas::Classroom::is_free)
+            .collect()
+    } else {
+        items
+    };
+    Ok(zzu_cas::ClassroomPage {
+        items,
+        page: query.page,
+        page_size,
+        total_items,
+        total_pages,
+    })
+}
+
+/// 培养方案完成情况（按培养类别展开）。
+#[tauri::command]
+async fn eas_plan(app: AppHandle) -> Result<Vec<zzu_cas::ProgramCompletion>, String> {
+    let client = ensure_eas(&app).await?;
+    client.program_completion().await.map_err(|e| e.to_string())
+}
+
+// ===================== 邮箱 =====================
+
+/// 建立邮箱客户端：须先登录 CAS。
+async fn ensure_mail(app: &AppHandle) -> Result<zzu_cas::MailClient, String> {
+    let cas = ensure_cas(app).await?;
+    if !cas.is_logged_in().await {
+        return Err("请先登录统一身份认证后再使用邮箱功能。".to_owned());
+    }
+    zzu_cas::MailClient::new(cas).map_err(|e| e.to_string())
+}
+
+/// 收件箱未读数。
+#[tauri::command]
+async fn mail_unread(app: AppHandle) -> Result<u32, String> {
+    let client = ensure_mail(&app).await?;
+    client.unread_count().await.map_err(|e| e.to_string())
+}
+
+/// 收件箱摘要（按到达时间倒序）。
+#[tauri::command]
+async fn mail_messages(
+    app: AppHandle,
+    page: Option<u32>,
+    size: Option<u32>,
+) -> Result<zzu_cas::MailMessagePage, String> {
+    let client = ensure_mail(&app).await?;
+    client
+        .messages(page.unwrap_or(1), size)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 网页版邮箱免登录入口（含会话凭据）。
+#[tauri::command]
+async fn mail_webmail_url(app: AppHandle) -> Result<String, String> {
+    let client = ensure_mail(&app).await?;
+    client.webmail_url().await.map_err(|e| e.to_string())
+}
+
+// ===================== 业务系统单点登录 =====================
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServiceEntry {
+    key: &'static str,
+    label: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServiceLink {
+    key: &'static str,
+    label: &'static str,
+    url: String,
+}
+
+/// 可免登录跳转的业务系统清单。
+#[tauri::command]
+fn service_list() -> Vec<ServiceEntry> {
+    zzu_cas::Service::ALL
+        .iter()
+        .map(|service| ServiceEntry {
+            key: service.key(),
+            label: service.label(),
+        })
+        .collect()
+}
+
+/// 生成指定业务系统的免登录地址。
+#[tauri::command]
+async fn service_link(app: AppHandle, service: String) -> Result<ServiceLink, String> {
+    let service =
+        zzu_cas::Service::from_key(&service).ok_or_else(|| format!("未知业务系统：{service}"))?;
+    let cas = ensure_cas(&app).await?;
+    if !cas.is_logged_in().await {
+        return Err("请先登录统一身份认证后再跳转业务系统。".to_owned());
+    }
+    let url = cas.service_url(service).await.map_err(|e| e.to_string())?;
+    Ok(ServiceLink {
+        key: service.key(),
+        label: service.label(),
+        url,
+    })
+}
+
+/// 用系统默认浏览器打开外链（仅 http/https）。
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    let target = url.trim();
+    if !(target.starts_with("https://") || target.starts_with("http://")) {
+        return Err("只支持 http/https 链接。".to_owned());
+    }
+    #[cfg(target_os = "linux")]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut command = std::process::Command::new("cmd");
+    #[cfg(target_os = "windows")]
+    command.args(["/C", "start", ""]);
+    command.arg(target);
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("无法打开浏览器：{error}"))
+}
+
 async fn background(app: AppHandle) {
     let state = app.state::<AppState>();
     let handle = app.clone();
@@ -1059,7 +1246,16 @@ pub fn run() {
             eas_semesters,
             eas_timetable,
             eas_grades,
-            eas_exams
+            eas_exams,
+            eas_classroom_catalog,
+            eas_classrooms,
+            eas_plan,
+            mail_unread,
+            mail_messages,
+            mail_webmail_url,
+            service_list,
+            service_link,
+            open_url
         ])
         .setup(|app| {
             let handle = app.handle();

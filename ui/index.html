@@ -98,6 +98,10 @@
         <button class="tab" type="button" role="tab" data-tab="cas">统一认证</button>
         <button class="tab" type="button" role="tab" data-tab="ecard">校园卡</button>
         <button class="tab" type="button" role="tab" data-tab="eas">教务</button>
+        <button class="tab" type="button" role="tab" data-tab="classroom">空教室</button>
+        <button class="tab" type="button" role="tab" data-tab="plan">培养方案</button>
+        <button class="tab" type="button" role="tab" data-tab="mail">邮箱</button>
+        <button class="tab" type="button" role="tab" data-tab="services">服务</button>
       </div>
 
       <div class="tab-panel" data-panel="operator">
@@ -314,6 +318,81 @@
 
         <p id="eas-feedback" class="feedback"></p>
       </div>
+
+      <div class="tab-panel" data-panel="classroom" hidden>
+        <div class="recharge-grid">
+          <label class="field">
+            <span>日期</span>
+            <input id="room-date" type="date">
+          </label>
+          <label class="field">
+            <span>校区</span>
+            <select id="room-campus"><option value="">全部校区</option></select>
+          </label>
+          <label class="field">
+            <span>楼栋</span>
+            <select id="room-building"><option value="">全部楼栋</option></select>
+          </label>
+          <label class="field">
+            <span>房型</span>
+            <select id="room-type"><option value="">全部房型</option></select>
+          </label>
+          <label class="field">
+            <span>楼层</span>
+            <select id="room-floor"><option value="">全部楼层</option></select>
+          </label>
+          <label class="field">
+            <span>最少座位</span>
+            <input id="room-min-seats" type="number" min="0" step="1" placeholder="不限">
+          </label>
+        </div>
+        <label class="switch-row" for="room-free">
+          <span class="switch-copy">
+            <strong>只看整天空闲</strong>
+            <small>过滤掉当天任意时段被占用的教室</small>
+          </span>
+          <input id="room-free" type="checkbox" class="sr-only" checked>
+          <span class="switch" aria-hidden="true"><i></i></span>
+        </label>
+        <div class="inline-actions">
+          <button id="room-search" class="secondary-button compact" type="button">查询空教室</button>
+          <button id="room-search-all" class="secondary-button compact" type="button">抓取全部页</button>
+          <span id="room-feedback" class="inline-hint"></span>
+        </div>
+        <ul id="room-list" class="txn-list"></ul>
+      </div>
+
+      <div class="tab-panel" data-panel="plan" hidden>
+        <div class="inline-actions">
+          <button id="plan-load" class="secondary-button compact" type="button">查询培养方案</button>
+          <span id="plan-feedback" class="inline-hint"></span>
+        </div>
+        <div id="plan-list" class="plan-list"></div>
+      </div>
+
+      <div class="tab-panel" data-panel="mail" hidden>
+        <div class="inline-actions">
+          <button id="mail-unread" class="secondary-button compact" type="button">查询未读</button>
+          <span id="mail-unread-value" class="inline-hint"></span>
+          <button id="mail-open" class="secondary-button compact" type="button">打开网页版邮箱</button>
+        </div>
+        <div class="inline-actions">
+          <label class="field inline-field">
+            <span>页码</span>
+            <input id="mail-page" type="number" min="1" step="1" value="1">
+          </label>
+          <button id="mail-load" class="secondary-button compact" type="button">加载收件箱</button>
+          <span id="mail-feedback" class="inline-hint"></span>
+        </div>
+        <ul id="mail-list" class="mail-list"></ul>
+      </div>
+
+      <div class="tab-panel" data-panel="services" hidden>
+        <p class="privacy-note">借助统一身份认证的会话票据免登录跳转，跳转地址含凭据，请勿分享。</p>
+        <ul id="service-list" class="service-list"></ul>
+        <p id="service-feedback" class="inline-hint"></p>
+      </div>
+
     </section>
 
     <p class="privacy-note">账号密码保存在本机系统凭据库。</p>

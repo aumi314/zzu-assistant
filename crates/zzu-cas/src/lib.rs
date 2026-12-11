@@ -4,22 +4,37 @@
 //! 令牌策略对齐上游实现：**不后台保活、不用缓存密码隐式重登**（避免挤掉手机端 App 的登录态），
 //! 重登须由调用方显式触发。
 //!
-//! 本 crate 只做身份层；教务、校园卡、邮箱等业务系统拿 [`CasClient::user_token`] 换单点登录地址。
+//! 身份层之外，本 crate 还提供四个业务客户端，都复用同一份 [`CasClient`] 会话：
+//! [`EasClient`]（学期、课表、成绩、考试、空教室、培养方案）、[`EcardClient`]（校园卡、电控、
+//! 收银台）、[`MailClient`]（收件箱未读数与摘要），以及 [`Service`]（各业务系统的免登录跳转）。
 
 mod cashier;
+mod classroom;
 mod crypto;
 mod eas;
 mod ecard;
+mod mail;
 mod models;
+mod plan;
+mod sso;
 
 pub use cashier::{
     PaymentAction, PaymentChannel, PaymentDevice, PaymentField, RechargeConfig, RechargeOrder,
+};
+pub use classroom::{
+    CatalogNode, Classroom, ClassroomCatalog, ClassroomPage, ClassroomQuery, CourseUnit,
+    DEFAULT_CLASSROOM_PAGE_SIZE, MAX_CLASSROOM_PAGE_SIZE, MAX_CLASSROOM_PAGES, RoomOccupation,
 };
 pub use eas::{CourseSession, EasClient, ExamEntry, GradeEntry, Semester};
 pub use ecard::{
     EcardClient, EnergyAccount, EnergyRecharge, PaymentCode, Transaction, TransactionKind,
 };
+pub use mail::{
+    DEFAULT_MAIL_PAGE_SIZE, MAX_MAIL_PAGE_SIZE, MailClient, MailMessage, MailMessagePage,
+};
 pub use models::{MfaStatus, PersonalInfo, SmsChallenge, Tokens};
+pub use plan::{PlanCourse, PlanModule, ProgramCompletion, completion_summary};
+pub use sso::Service;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -711,6 +726,53 @@ impl From<RawTokens> for Tokens {
 
 /// 供测试注入自定义基址。
 #[doc(hidden)]
+/// 学校所在时区（UTC+8）的今天，`YYYY-MM-DD`。
+#[must_use]
+pub fn today() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default() as i64
+        + 8 * 3600;
+    let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// 公历日期换算（Howard Hinnant 的 `civil_from_days`）。
+pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::civil_from_days;
+
+    #[test]
+    fn civil_from_days_matches_known_dates() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+        assert_eq!(civil_from_days(20_798), (2026, 12, 11));
+        assert_eq!(civil_from_days(19_782), (2024, 2, 29));
+    }
+
+    #[test]
+    fn today_looks_like_an_iso_date() {
+        let today = super::today();
+        assert_eq!(today.len(), 10);
+        assert_eq!(&today[4..5], "-");
+        assert_eq!(&today[7..8], "-");
+    }
+}
+
 pub fn __test_urls() -> (&'static str, &'static str) {
     (CAS_URL, AUTHX_URL)
 }

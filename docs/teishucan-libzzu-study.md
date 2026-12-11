@@ -176,7 +176,7 @@
 - 把 libzzu `auth.rs` 的 RSA 登录 + MFA 流程移植为 `crates/campus` 的 `cas` 模块；凭据同样进凭据库。
 - 提供 `user_info` 展示姓名/院系，替代纯学号展示。
 
-### P2：功能扩张（按需求取舍）——部分落地
+### P2：功能扩张（按需求取舍）——已落地空教室 / 培养方案 / 邮箱 / SSO，余学业预警与图书馆借阅
 - 校园卡余额、宿舍电量（高频刚需，复用 ecard SM2/SM4）；课表（复用 eas + .ics 导出）。
 
 ### 工程注意
@@ -200,8 +200,12 @@
 | 桌面端（Tauri）五个面板 + 托盘 | ✅ | `src-tauri`、`ui` | 真机 UI Automation 冒烟 |
 | CLI（status/login/logout/discover/isps/ac/card） | ✅ | `crates/cli/src/main.rs` | 非交互路径实跑 |
 | 教务 EAS（学期 / 课表 / 成绩 / 考试） | ✅ | `crates/zzu-cas/src/eas.rs` | 响应信封与解析单测（8 项） |
-| 邮箱（Coremail JSON） | ⬜ 未做 | 参考 libzzu `mail.rs` | — |
-| 图书馆 / 预约 / 请假等 SSO 跳转 | ⬜ 未做 | 参考 libzzu `auth.rs` 的 `service_sso_url` | — |
+| 空教室（可选条件 + 分页 + 全量并发抓取） | ✅ | `crates/zzu-cas/src/classroom.rs` | 分页解析 / 座位串化 / 时钟归一等单测（5 项） |
+| 培养方案（按类别并发 + 模块树） | ✅ | `crates/zzu-cas/src/plan.rs` | 模块树 / 学分 / 状态归一等单测（4 项） |
+| 邮箱（Coremail JSON，未读 / 收件箱 / 网页入口） | ✅ | `crates/zzu-cas/src/mail.rs` | 会话换票 / 信封 / 摘要解析单测（5 项） |
+| 图书馆 / 预约 / 请假等 SSO 跳转 | ✅ | `crates/zzu-cas/src/sso.rs` | 跳转地址拼装单测（3 项） |
+| 桌面端空教室 / 培养方案 / 邮箱 / 服务面板 | ✅ | `src-tauri/src/app.rs`、`ui` | 编译 + `cargo check -p zzu-campus-desktop` |
+| 学业预警 / 成绩单打印 / 邮件发信 / 图书馆借阅 | ⬜ 未做 | — | — |
 
 **为什么停在教务只读接口**：空教室（分页并发 + 楼栋/房型筛选）与培养方案、邮箱各自是一个独立大模块（libzzu 对应源码合计 >250KB），且解析强依赖真实响应样本；在没有可用账号的前提下无法做端到端验证，只做 stub 单测的收益低于风险。这些留作后续独立迭代。
 

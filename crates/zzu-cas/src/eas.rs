@@ -303,7 +303,7 @@ impl EasClient {
     }
 
     /// 发一次带 `user_token` 的 GET 请求并剥掉响应信封。
-    async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, CasError> {
+    pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, CasError> {
         let token = self.cas.user_token().await?;
         let response = self
             .http
@@ -327,6 +327,34 @@ impl EasClient {
         }
         let value: Value = serde_json::from_str(&body)
             .map_err(|error| CasError::Decode(format!("{}（{}）", error, truncate(&body, 200))))?;
+        envelope(value)
+    }
+
+    /// 发一次带 `user_token` 的 POST 请求并剥掉响应信封。
+    pub(crate) async fn post(&self, path: &str, body: &Value) -> Result<Value, CasError> {
+        let token = self.cas.user_token().await?;
+        let response = self
+            .http
+            .post(format!("{EAS_URL}{path}"))
+            .header("Authorization", token.as_str())
+            .header("Cookie", format!("userToken={token}"))
+            .json(body)
+            .send()
+            .await
+            .map_err(|error| CasError::Transport(error.to_string()))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| CasError::Transport(error.to_string()))?;
+        if !status.is_success() {
+            return Err(CasError::Http(format!(
+                "HTTP {status}：{}",
+                truncate(&text, 200)
+            )));
+        }
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|error| CasError::Decode(format!("{}（{}）", error, truncate(&text, 200))))?;
         envelope(value)
     }
 }
@@ -380,7 +408,7 @@ fn truncate(text: &str, limit: usize) -> String {
 
 /// 从任意 JSON 值里尽力取一段文本：字符串原样返回；数字转字符串；
 /// 对象则依次尝试 `nameZh` / `textZh` / `code` / `name`。
-fn text_of(value: Option<&Value>) -> Option<String> {
+pub(crate) fn text_of(value: Option<&Value>) -> Option<String> {
     let value = value?;
     match value {
         Value::String(text) => {
@@ -395,7 +423,7 @@ fn text_of(value: Option<&Value>) -> Option<String> {
     }
 }
 
-fn number_of(value: Option<&Value>) -> Option<f64> {
+pub(crate) fn number_of(value: Option<&Value>) -> Option<f64> {
     match value? {
         Value::Number(number) => number.as_f64(),
         Value::String(text) => text.trim().parse::<f64>().ok(),
@@ -403,7 +431,7 @@ fn number_of(value: Option<&Value>) -> Option<f64> {
     }
 }
 
-fn integer_of(value: Option<&Value>) -> Option<i64> {
+pub(crate) fn integer_of(value: Option<&Value>) -> Option<i64> {
     match value? {
         Value::Number(number) => number.as_i64(),
         Value::String(text) => text.trim().parse::<i64>().ok(),
@@ -490,7 +518,7 @@ fn collect_sessions(entry: &Value, out: &mut Vec<CourseSession>) {
 }
 
 /// 把上游时间值转成 `HH:MM` 文本：支持 `"08:00"`、`"08:00:00"` 与对象形式。
-fn time_of(value: Option<&Value>) -> Option<String> {
+pub(crate) fn time_of(value: Option<&Value>) -> Option<String> {
     let text = text_of(value)?;
     let head = text.split([' ', 'T']).next_back().unwrap_or(&text);
     let mut parts = head.split(':');

@@ -1,6 +1,6 @@
 ---
 name: zzu-campus
-description: Use when the user needs to check, restore, or manage Zhengzhou University (郑大 / ZZU) campus network authentication — running `zzu-campus` to read whether they are online, log back in when the session expired, log out the current terminal, discover the school portal address, or list ISP (carrier) account options; and when the user asks about their campus card balance, dorm electricity/电费, consumption bills, dynamic payment code, or electricity top-up under the ZZU unified authentication (CAS). Triggers include campus network disconnected, campus WiFi login expired, "校园网", "认证", "重连", "登陆校园网", "郑大网络", "查认证状态", "校园卡", "卡余额", "宿舍电费", "电量", "账单", "付款码", "充电费", "教务", "课表", "成绩", "考试", "待考". All commands may be run with `--json` for structured output an agent can parse.
+description: Use when the user needs to check, restore, or manage Zhengzhou University (郑大 / ZZU) campus network authentication — running `zzu-campus` to read whether they are online, log back in when the session expired, log out the current terminal, discover the school portal address, or list ISP (carrier) account options; and when the user asks about their campus card balance, dorm electricity/电费, consumption bills, dynamic payment code, or electricity top-up under the ZZU unified authentication (CAS). Triggers include campus network disconnected, campus WiFi login expired, 空教室, 自习教室, 培养方案, 邮箱未读, 图书馆, 免登录跳转, "校园网", "认证", "重连", "登陆校园网", "郑大网络", "查认证状态", "校园卡", "卡余额", "宿舍电费", "电量", "账单", "付款码", "充电费", "教务", "课表", "成绩", "考试", "待考". All commands may be run with `--json` for structured output an agent can parse.
 ---
 
 # zzu-campus — 郑州大学校园网认证（面向 AI Agent）
@@ -29,6 +29,13 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 查学期 / 课表 | `zzu-campus eas semesters` / `eas timetable --account <账号> [--week N]` | 是（需登录） |
 | 查成绩 | `zzu-campus eas grades --account <账号> [--semester 2025-2026]` | 是（需登录） |
 | 查待考安排 | `zzu-campus eas exams --account <账号>` | 是（需登录） |
+| 查空闲教室（自习 / 找教室） | `zzu-campus eas classrooms --account <账号> [--date YYYY-MM-DD] [--free]` | 是（需登录） |
+| 不知道可选条件，先看校区/楼栋/房型/节次 | `zzu-campus eas classroom-options --account <账号>` | 是（需登录） |
+| 查培养方案完成情况 | `zzu-campus eas plan --account <账号> [--code 01]` | 是（需登录） |
+| 查邮箱未读 / 收件箱 | `zzu-campus mail unread` / `mail list --page 1` | 是（需登录） |
+| 取网页版邮箱免登录入口 | `zzu-campus mail url --account <账号>` | 否（含会话票据） |
+| 列可免登录跳转的业务系统 | `zzu-campus sso list` | 是 |
+| 生成某系统免登录地址（图书馆等） | `zzu-campus sso url <key> --account <账号>` | 否（含会话票据） |
 
 ## 统一身份认证（CAS）
 
@@ -68,7 +75,24 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `eas grades [--semester <关键词>]`：成绩，可按学期名称关键词过滤，返回 `courseName/credits/score/gp/studyType`。
 - `eas exams`：待考安排，已排定的在前，返回 `date/startTime/endTime/place/seatNumber`。
 
+- `eas classroom-options`：空教室查询的可选条件，返回 `campuses/buildings/roomTypes/floors/units`（节次含起止时间）。
+- `eas classrooms [--date YYYY-MM-DD] [--campus N] [--buildings 1,2] [--room-types 3] [--floors 2,3] [--min-seats N] [--max-seats N] [--free] [--all] [--page N] [--size N]`：空教室查询，日期缺省为东八区今天。`--free` 只保留当天整天空闲的教室；`--all` 抓取全部页（4 路并发，最多 40 页），适合一次给出候选清单。返回 `items[{id,name,campus,buildingId,occupations[{activityName,startTime,endTime}]}]` 与 `totalItems/totalPages`。
+- `eas plan [--code 01]`：培养方案完成情况，按培养类别展开模块树与课程，返回 `cultivateCode/cultivateName/requiredCredits/passedCredits/takingCredits/progressPercent/modules[]`。
+
 课表与成绩均为只读查询，不涉及扣款；`weekday` 为 1–7（周一至周日），`weekIndex` 为教学周序号。
+
+## 邮箱与业务系统（`mail` / `sso`）
+
+`zzu-campus mail` 用 CAS 的 `userToken` 换取 Coremail 的 `sid`（会话 20 分钟，过期自动重换一次）：
+
+- `mail unread`：收件箱未读数。
+- `mail list [--page N] [--size N]`：收件箱摘要，按到达时间倒序，返回 `from/subject/receivedTime/isRead/hasAttachment/summary`。
+- `mail url`：网页版邮箱免登录地址。**含会话票据**，只回显给用户本人。
+
+`zzu-campus sso` 生成带 `idToken` 的免登录跳转地址：
+
+- `sso list`：可跳转的系统与 key（library / library-reservation / leave / sports-venue / digital-logistics / online-service-hall / president-mailbox / ecard / email）。
+- `sso url <key> --account <账号>`：输出该系统的免登录地址。**含会话票据**，只回显给用户本人，不要写进日志或聊天记录。
 
 ## 结构化输出约定
 

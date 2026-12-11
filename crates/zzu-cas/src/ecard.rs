@@ -7,6 +7,7 @@
 //! 写操作（电费充值扣款）一律要求显式支付密码与一次性交易号，扣款结果未知时返回
 //! [`CasError::PaymentUncertain`]，调用方必须先核对余额或账单再决定是否重试。
 
+use crate::civil_from_days;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -1021,25 +1022,6 @@ fn now_shanghai(format: &str) -> String {
     format
         .replace("%F", &format!("{year:04}-{month:02}-{day:02}"))
         .replace("%T", &format!("{hour:02}:{minute:02}:{second:02}"))
-}
-
-/// 由 1970-01-01 起的天数换算公历年月日（Howard Hinnant 算法）。
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-    (
-        year,
-        u32::try_from(m).unwrap_or(1),
-        u32::try_from(d).unwrap_or(1),
-    )
 }
 
 #[cfg(test)]

@@ -102,7 +102,30 @@
     easLoadExams: document.getElementById('eas-load-exams'),
     easExamsFeedback: document.getElementById('eas-exams-feedback'),
     easExamList: document.getElementById('eas-exam-list'),
-    easFeedback: document.getElementById('eas-feedback')
+    easFeedback: document.getElementById('eas-feedback'),
+    roomDate: document.getElementById('room-date'),
+    roomCampus: document.getElementById('room-campus'),
+    roomBuilding: document.getElementById('room-building'),
+    roomType: document.getElementById('room-type'),
+    roomFloor: document.getElementById('room-floor'),
+    roomMinSeats: document.getElementById('room-min-seats'),
+    roomFree: document.getElementById('room-free'),
+    roomSearch: document.getElementById('room-search'),
+    roomSearchAll: document.getElementById('room-search-all'),
+    roomFeedback: document.getElementById('room-feedback'),
+    roomList: document.getElementById('room-list'),
+    planLoad: document.getElementById('plan-load'),
+    planFeedback: document.getElementById('plan-feedback'),
+    planList: document.getElementById('plan-list'),
+    mailUnread: document.getElementById('mail-unread'),
+    mailUnreadValue: document.getElementById('mail-unread-value'),
+    mailOpen: document.getElementById('mail-open'),
+    mailPage: document.getElementById('mail-page'),
+    mailLoad: document.getElementById('mail-load'),
+    mailFeedback: document.getElementById('mail-feedback'),
+    mailList: document.getElementById('mail-list'),
+    serviceList: document.getElementById('service-list'),
+    serviceFeedback: document.getElementById('service-feedback')
   };
 
   let snapshot = null;
@@ -315,6 +338,15 @@
       });
       if (name === 'eas') {
         loadEasSemesters();
+      }
+      if (name === 'classroom') {
+        loadClassroomOptions();
+      }
+      if (name === 'mail') {
+        refreshMailUnread();
+      }
+      if (name === 'services') {
+        loadServices();
       }
     });
   });
@@ -1144,6 +1176,257 @@
       })
       .catch((error) => setHint(elements.easExamsFeedback, readErrorMessage(error), 'error'));
   });
+
+  // ---- 空教室 ----
+  let classroomOptionsLoaded = false;
+
+  function fillSelect(select, placeholder, options) {
+    select.innerHTML = '';
+    const head = document.createElement('option');
+    head.value = '';
+    head.textContent = placeholder;
+    select.appendChild(head);
+    for (const option of options) {
+      const node = document.createElement('option');
+      node.value = String(option.id);
+      node.textContent = option.name;
+      select.appendChild(node);
+    }
+  }
+
+  function loadClassroomOptions() {
+    if (classroomOptionsLoaded) {
+      return;
+    }
+    classroomOptionsLoaded = true;
+    withOperation(() => invoke('eas_classroom_catalog'), { reportToMain: false })
+      .then((catalog) => {
+        fillSelect(elements.roomCampus, '全部校区', catalog.campuses || []);
+        fillSelect(elements.roomBuilding, '全部楼栋', catalog.buildings || []);
+        fillSelect(elements.roomType, '全部房型', catalog.roomTypes || []);
+        const floors = (catalog.floors || []).map((floor) => ({ id: floor, name: `${floor} 层` }));
+        fillSelect(elements.roomFloor, '全部楼层', floors);
+      })
+      .catch((error) => {
+        classroomOptionsLoaded = false;
+        setHint(elements.roomFeedback, readErrorMessage(error), 'error');
+      });
+  }
+
+  function roomQuery(all) {
+    const campus = elements.roomCampus.value;
+    const building = elements.roomBuilding.value;
+    const roomType = elements.roomType.value;
+    const floor = elements.roomFloor.value;
+    const minSeats = elements.roomMinSeats.value;
+    return {
+      date: elements.roomDate.value || null,
+      campus: campus ? Number(campus) : null,
+      buildings: building ? [Number(building)] : [],
+      roomTypes: roomType ? [Number(roomType)] : [],
+      floors: floor ? [Number(floor)] : [],
+      minSeats: minSeats ? Number(minSeats) : null,
+      free: elements.roomFree.checked,
+      all,
+      page: 1,
+      size: 44
+    };
+  }
+
+  function renderRooms(page) {
+    elements.roomList.innerHTML = '';
+    const items = (page && page.items) || [];
+    if (items.length === 0) {
+      appendText(elements.roomList, 'li', '没有符合条件的教室。', 'empty-row');
+      return;
+    }
+    for (const room of items) {
+      const row = document.createElement('li');
+      const head = document.createElement('div');
+      head.className = 'txn-head';
+      appendText(head, 'span', room.name || room.id);
+      appendText(head, 'span', room.campus || '');
+      row.appendChild(head);
+      const detail = (room.occupations || [])
+        .map((item) => {
+          const clock =
+            item.startTime && item.endTime ? `${item.startTime}-${item.endTime}` : '时段未知';
+          return `${clock} ${item.activityName || '占用'}`;
+        })
+        .join('；');
+      const meta = [room.id, detail || '整天空闲'].filter(Boolean).join(' · ');
+      appendText(row, 'div', meta, 'txn-meta');
+      elements.roomList.appendChild(row);
+    }
+  }
+
+  function searchRooms(all) {
+    setHint(elements.roomFeedback, all ? '正在抓取全部页…' : '查询中…');
+    withOperation(() => invoke('eas_classrooms', roomQuery(all)), { reportToMain: false })
+      .then((page) => {
+        renderRooms(page);
+        const count = page && Array.isArray(page.items) ? page.items.length : 0;
+        setHint(
+          elements.roomFeedback,
+          `共 ${page ? page.totalItems : 0} 间，本页 ${count} 间`,
+          'success'
+        );
+      })
+      .catch((error) => setHint(elements.roomFeedback, readErrorMessage(error), 'error'));
+  }
+
+  elements.roomSearch.addEventListener('click', () => searchRooms(false));
+  elements.roomSearchAll.addEventListener('click', () => searchRooms(true));
+
+  // ---- 培养方案 ----
+  function renderPlanModule(module, depth) {
+    const box = document.createElement('div');
+    box.style.paddingLeft = `${depth * 12}px`;
+    const title = document.createElement('p');
+    title.className = 'plan-title';
+    const required = module.requiredCredits == null ? '不限' : module.requiredCredits;
+    title.textContent = `${module.kind || '模块'} · 已通过 ${module.passedCredits} / 要求 ${required} 学分`;
+    box.appendChild(title);
+    for (const course of module.courses || []) {
+      const score = course.score == null ? '-' : course.score;
+      appendText(
+        box,
+        'p',
+        `${course.courseName} · ${course.credits == null ? '-' : course.credits} 学分 · ${score}`,
+        'plan-course'
+      );
+    }
+    for (const child of module.children || []) {
+      box.appendChild(renderPlanModule(child, depth + 1));
+    }
+    return box;
+  }
+
+  function renderPlans(plans) {
+    elements.planList.innerHTML = '';
+    if (!Array.isArray(plans) || plans.length === 0) {
+      appendText(elements.planList, 'p', '没有查询到培养方案。', 'empty-row');
+      return;
+    }
+    for (const plan of plans) {
+      const card = document.createElement('details');
+      card.className = 'location-browser';
+      const summary = document.createElement('summary');
+      summary.textContent = plan.cultivateName || plan.cultivateCode;
+      card.appendChild(summary);
+      const percent =
+        typeof plan.progressPercent === 'number' ? `${plan.progressPercent}%` : '未知';
+      appendText(
+        card,
+        'p',
+        `已通过 ${plan.passedCredits} 学分，在修 ${plan.takingCredits} 学分，完成度 ${percent}`,
+        'inline-hint'
+      );
+      for (const module of plan.modules || []) {
+        card.appendChild(renderPlanModule(module, 0));
+      }
+      if (Array.isArray(plan.outOfPlanCourses) && plan.outOfPlanCourses.length > 0) {
+        appendText(card, 'p', `方案外课程 ${plan.outOfPlanCourses.length} 门`, 'inline-hint');
+      }
+      elements.planList.appendChild(card);
+    }
+  }
+
+  elements.planLoad.addEventListener('click', () => {
+    setHint(elements.planFeedback, '查询中…');
+    withOperation(() => invoke('eas_plan'), { reportToMain: false })
+      .then((plans) => {
+        renderPlans(plans);
+        setHint(elements.planFeedback, `${Array.isArray(plans) ? plans.length : 0} 套方案`, 'success');
+      })
+      .catch((error) => setHint(elements.planFeedback, readErrorMessage(error), 'error'));
+  });
+
+  // ---- 邮箱 ----
+  function refreshMailUnread() {
+    withOperation(() => invoke('mail_unread'), { reportToMain: false })
+      .then((count) => setHint(elements.mailUnreadValue, `未读 ${count} 封`))
+      .catch((error) => setHint(elements.mailUnreadValue, readErrorMessage(error), 'error'));
+  }
+
+  function renderMails(page) {
+    elements.mailList.innerHTML = '';
+    const items = (page && page.items) || [];
+    if (items.length === 0) {
+      appendText(elements.mailList, 'li', '收件箱没有邮件。', 'empty-row');
+      return;
+    }
+    for (const message of items) {
+      const row = document.createElement('li');
+      const head = document.createElement('div');
+      head.className = 'txn-head';
+      appendText(head, 'span', `${message.isRead ? '' : '● '}${message.subject || '(无主题)'}`);
+      appendText(head, 'span', message.receivedTime || '');
+      row.appendChild(head);
+      appendText(
+        row,
+        'div',
+        [message.from, message.summary].filter(Boolean).join(' · '),
+        'txn-meta'
+      );
+      elements.mailList.appendChild(row);
+    }
+  }
+
+  elements.mailUnread.addEventListener('click', refreshMailUnread);
+
+  elements.mailLoad.addEventListener('click', () => {
+    const page = elements.mailPage.value ? Number(elements.mailPage.value) : 1;
+    setHint(elements.mailFeedback, '加载中…');
+    withOperation(() => invoke('mail_messages', { page, size: 20 }), { reportToMain: false })
+      .then((result) => {
+        renderMails(result);
+        setHint(
+          elements.mailFeedback,
+          `共 ${result.totalItems} 封，第 ${result.page}/${result.totalPages || 1} 页`,
+          'success'
+        );
+      })
+      .catch((error) => setHint(elements.mailFeedback, readErrorMessage(error), 'error'));
+  });
+
+  elements.mailOpen.addEventListener('click', () => {
+    setHint(elements.mailFeedback, '正在打开…');
+    withOperation(() => invoke('mail_webmail_url'), { reportToMain: false })
+      .then((url) => invoke('open_url', { url }))
+      .then(() => setHint(elements.mailFeedback, '已在浏览器中打开。', 'success'))
+      .catch((error) => setHint(elements.mailFeedback, readErrorMessage(error), 'error'));
+  });
+
+  // ---- 业务系统 ----
+  function loadServices() {
+    if (elements.serviceList.childElementCount > 0) {
+      return;
+    }
+    withOperation(() => invoke('service_list'), { reportToMain: false })
+      .then((list) => {
+        elements.serviceList.innerHTML = '';
+        for (const service of list || []) {
+          const row = document.createElement('li');
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'secondary-button compact';
+          button.textContent = service.label;
+          button.addEventListener('click', () => {
+            setHint(elements.serviceFeedback, '正在生成跳转地址…');
+            withOperation(() => invoke('service_link', { service: service.key }), {
+              reportToMain: false
+            })
+              .then((link) => invoke('open_url', { url: link.url }))
+              .then(() => setHint(elements.serviceFeedback, '已在浏览器中打开。', 'success'))
+              .catch((error) => setHint(elements.serviceFeedback, readErrorMessage(error), 'error'));
+          });
+          row.appendChild(button);
+          elements.serviceList.appendChild(row);
+        }
+      })
+      .catch((error) => setHint(elements.serviceFeedback, readErrorMessage(error), 'error'));
+  }
 
   initialize();
 })();

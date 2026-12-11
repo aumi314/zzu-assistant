@@ -716,3 +716,9 @@ button:disabled {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+.plan-list { display: grid; gap: 8px; margin-top: 10px; }
+.plan-title { margin: 6px 0 2px; font-size: 12px; font-weight: 600; }
+.plan-course { margin: 2px 0; font-size: 11px; color: var(--muted); }
+.mail-list, .service-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.service-list li button { width: 100%; }

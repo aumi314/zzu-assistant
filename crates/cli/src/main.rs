@@ -56,10 +56,20 @@ enum Command {
         #[command(subcommand)]
         command: CardCommand,
     },
-    #[command(about = "教务（EAS）：学期、课表、成绩、考试")]
+    #[command(about = "教务（EAS）：学期、课表、成绩、考试、空教室、培养方案")]
     Eas {
         #[command(subcommand)]
         command: EasCommand,
+    },
+    #[command(about = "校园邮箱：未读数、收件箱摘要、网页版入口")]
+    Mail {
+        #[command(subcommand)]
+        command: MailCommand,
+    },
+    #[command(about = "单点登录：生成各业务系统的免登录地址")]
+    Sso {
+        #[command(subcommand)]
+        command: SsoCommand,
     },
     #[cfg(target_os = "linux")]
     #[command(about = "定期检查，使用 systemd 服务凭据自动重登")]
@@ -198,6 +208,95 @@ enum EasCommand {
         #[arg(long)]
         device: Option<String>,
     },
+    #[command(about = "查询教室查询的可选条件（校区、楼栋、房型、楼层、节次）")]
+    ClassroomOptions {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    #[command(about = "空教室查询（缺省查今天）")]
+    Classrooms {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "日期 YYYY-MM-DD，缺省为今天（东八区）")]
+        date: Option<String>,
+        #[arg(long, help = "校区编号")]
+        campus: Option<i64>,
+        #[arg(long, value_delimiter = ',', help = "楼栋编号，逗号分隔")]
+        buildings: Vec<i64>,
+        #[arg(long, value_delimiter = ',', help = "房型编号，逗号分隔")]
+        room_types: Vec<i64>,
+        #[arg(long, value_delimiter = ',', help = "楼层，逗号分隔")]
+        floors: Vec<i32>,
+        #[arg(long, help = "最少座位数")]
+        min_seats: Option<u32>,
+        #[arg(long, help = "最多座位数")]
+        max_seats: Option<u32>,
+        #[arg(long, help = "只显示当天整天空闲的教室")]
+        free: bool,
+        #[arg(long, help = "抓取全部页（4 路并发，最多 40 页）")]
+        all: bool,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        #[arg(long, default_value_t = 44)]
+        size: u32,
+    },
+    #[command(about = "培养方案完成情况")]
+    Plan {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "只看某个培养类别代码，例如 01")]
+        code: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum MailCommand {
+    #[command(about = "查询收件箱未读数")]
+    Unread {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    #[command(about = "列出收件箱摘要（按到达时间倒序）")]
+    List {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        page: u32,
+        #[arg(long, help = "每页封数，缺省 20")]
+        size: Option<u32>,
+    },
+    #[command(about = "打印网页版邮箱入口（含会话凭据，勿外传）")]
+    Url {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SsoCommand {
+    #[command(about = "列出可跳转的业务系统")]
+    List,
+    #[command(about = "生成指定业务系统的免登录地址")]
+    Url {
+        #[arg(help = "业务标识，见 `sso list`")]
+        service: String,
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
 }
 
 #[tokio::main]
@@ -233,6 +332,12 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
     if let Command::Eas { command } = args.command {
         return run_eas(command, json).await;
     }
+    if let Command::Mail { command } = args.command {
+        return run_mail(command, json).await;
+    }
+    if let Command::Sso { command } = args.command {
+        return run_sso(command, json).await;
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let interface = args.interface.as_deref();
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -257,6 +362,8 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
         Command::Ac { .. } => unreachable!("Ac 已在前面返回"),
         Command::Card { .. } => unreachable!("Card 已在前面返回"),
         Command::Eas { .. } => unreachable!("Eas 已在前面返回"),
+        Command::Mail { .. } => unreachable!("Mail 已在前面返回"),
+        Command::Sso { .. } => unreachable!("Sso 已在前面返回"),
         #[cfg(target_os = "linux")]
         Command::Watch | Command::EncryptCredential { .. } => None,
     };
@@ -872,6 +979,326 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
             }
             Ok(true)
         }
+        EasCommand::ClassroomOptions { account, device } => {
+            let client = eas_client(account, device).await?;
+            let catalog = client.classroom_catalog().await?;
+            if json {
+                println!("{}", serde_json::to_string(&catalog)?);
+            } else {
+                println!("校区：");
+                for campus in &catalog.campuses {
+                    println!("  {:>4}  {}", campus.id, campus.name);
+                }
+                println!("楼栋：");
+                for building in &catalog.buildings {
+                    let campus = building
+                        .parent_id
+                        .map(|id| format!("（校区 #{id}）"))
+                        .unwrap_or_default();
+                    println!("  {:>4}  {}{campus}", building.id, building.name);
+                }
+                println!("房型：");
+                for room_type in &catalog.room_types {
+                    println!("  {:>4}  {}", room_type.id, room_type.name);
+                }
+                let floors: Vec<String> = catalog
+                    .floors
+                    .iter()
+                    .map(|floor| floor.to_string())
+                    .collect();
+                println!("楼层：{}", floors.join(", "));
+                println!("节次：");
+                for unit in &catalog.units {
+                    let clock = match (&unit.start_time, &unit.end_time) {
+                        (Some(start), Some(end)) => format!("{start}-{end}"),
+                        _ => "-".to_string(),
+                    };
+                    println!("  {:>2}  {}  {}", unit.index, unit.name, clock);
+                }
+            }
+            Ok(true)
+        }
+        EasCommand::Classrooms {
+            account,
+            device,
+            date,
+            campus,
+            buildings,
+            room_types,
+            floors,
+            min_seats,
+            max_seats,
+            free,
+            all,
+            page,
+            size,
+        } => {
+            let client = eas_client(account, device).await?;
+            let mut query = zzu_cas::ClassroomQuery::new(date.unwrap_or_else(zzu_cas::today));
+            query.campus_id = campus;
+            query.building_ids = buildings;
+            query.room_type_ids = room_types;
+            query.floors = floors;
+            query.min_seats = min_seats;
+            query.max_seats = max_seats;
+            query.page = page;
+            query.page_size = size;
+
+            let (items, total_items, total_pages) = if all {
+                let items = client.classroom_occupancies_all(&query).await?;
+                let count = u32::try_from(items.len()).unwrap_or_default();
+                (items, count, 1)
+            } else {
+                let result = client.classroom_occupancies(&query).await?;
+                (result.items, result.total_items, result.total_pages)
+            };
+            let items: Vec<zzu_cas::Classroom> = if free {
+                items
+                    .into_iter()
+                    .filter(zzu_cas::Classroom::is_free)
+                    .collect()
+            } else {
+                items
+            };
+
+            if json {
+                println!(
+                    "{}",
+                    json!({
+                        "date": query.date,
+                        "page": query.page,
+                        "pageSize": query.page_size,
+                        "totalItems": total_items,
+                        "totalPages": total_pages,
+                        "items": items,
+                    })
+                );
+            } else if items.is_empty() {
+                println!("没有符合条件的教室。");
+            } else {
+                for room in &items {
+                    let status = if room.is_free() {
+                        "空闲".to_string()
+                    } else {
+                        room.occupations
+                            .iter()
+                            .map(|occupation| {
+                                let clock = match (&occupation.start_time, &occupation.end_time) {
+                                    (Some(start), Some(end)) => format!("{start}-{end}"),
+                                    _ => "时段未知".to_string(),
+                                };
+                                let name = occupation
+                                    .activity_name
+                                    .clone()
+                                    .unwrap_or_else(|| "占用".to_string());
+                                format!("{clock} {name}")
+                            })
+                            .collect::<Vec<_>>()
+                            .join("；")
+                    };
+                    let campus = room
+                        .campus
+                        .as_ref()
+                        .map(|campus| format!(" {campus}"))
+                        .unwrap_or_default();
+                    println!("{}  {}{}  {}", room.id, room.name, campus, status);
+                }
+                if all {
+                    println!("\n共 {} 间（已抓取全部页）", items.len());
+                } else {
+                    println!(
+                        "\n共 {total_items} 间，第 {}/{} 页",
+                        query.page,
+                        total_pages.max(1)
+                    );
+                }
+            }
+            Ok(true)
+        }
+        EasCommand::Plan {
+            account,
+            device,
+            code,
+        } => {
+            let client = eas_client(account, device).await?;
+            let mut plans = client.program_completion().await?;
+            if let Some(code) = &code {
+                plans.retain(|plan| &plan.cultivate_code == code);
+            }
+            if json {
+                println!("{}", serde_json::to_string(&plans)?);
+            } else if plans.is_empty() {
+                println!("没有查询到培养方案。");
+            } else {
+                for plan in &plans {
+                    println!("{}（{}）", plan.cultivate_name, plan.cultivate_code);
+                    match (plan.required_credits, plan.progress_percent()) {
+                        (Some(required), Some(percent)) => println!(
+                            "  学分 {:.1}/{required:.1}（{percent}%），在修 {:.1}",
+                            plan.passed_credits, plan.taking_credits
+                        ),
+                        _ => println!(
+                            "  已通过 {:.1} 学分，在修 {:.1}",
+                            plan.passed_credits, plan.taking_credits
+                        ),
+                    }
+                    for module in &plan.modules {
+                        print_plan_module(module, 1);
+                    }
+                    if !plan.out_of_plan_courses.is_empty() {
+                        println!("  方案外课程 {} 门", plan.out_of_plan_courses.len());
+                    }
+                }
+            }
+            Ok(true)
+        }
+    }
+}
+
+/// 完成统一身份认证并返回邮箱客户端。
+async fn mail_client(
+    account: String,
+    device: Option<String>,
+) -> Result<zzu_cas::MailClient, Box<dyn std::error::Error>> {
+    let (cas, _) = cas_login(account, device).await?;
+    Ok(zzu_cas::MailClient::new(cas)?)
+}
+
+async fn run_mail(command: MailCommand, json: bool) -> Result<bool, Box<dyn std::error::Error>> {
+    match command {
+        MailCommand::Unread { account, device } => {
+            let client = mail_client(account, device).await?;
+            let count = client.unread_count().await?;
+            if json {
+                println!("{}", json!({ "unread": count }));
+            } else {
+                println!("收件箱未读：{count} 封");
+            }
+            Ok(true)
+        }
+        MailCommand::List {
+            account,
+            device,
+            page,
+            size,
+        } => {
+            let client = mail_client(account, device).await?;
+            let result = client.messages(page, size).await?;
+            if json {
+                println!("{}", serde_json::to_string(&result)?);
+            } else if result.items.is_empty() {
+                println!("收件箱没有邮件。");
+            } else {
+                for message in &result.items {
+                    let marker = if message.is_read { "  " } else { "● " };
+                    let attachment = if message.has_attachment {
+                        " [附件]"
+                    } else {
+                        ""
+                    };
+                    println!(
+                        "{marker}{}  {}  {}{attachment}",
+                        message.received_time, message.from, message.subject
+                    );
+                }
+                println!(
+                    "\n共 {} 封，第 {}/{} 页",
+                    result.total_items,
+                    result.page,
+                    result.total_pages.max(1)
+                );
+            }
+            Ok(true)
+        }
+        MailCommand::Url { account, device } => {
+            let client = mail_client(account, device).await?;
+            let url = client.webmail_url().await?;
+            if json {
+                println!("{}", json!({ "url": url }));
+            } else {
+                println!("{url}");
+            }
+            Ok(true)
+        }
+    }
+}
+
+async fn run_sso(command: SsoCommand, json: bool) -> Result<bool, Box<dyn std::error::Error>> {
+    match command {
+        SsoCommand::List => {
+            if json {
+                let items: Vec<serde_json::Value> = zzu_cas::Service::ALL
+                    .iter()
+                    .map(|service| json!({ "key": service.key(), "label": service.label() }))
+                    .collect();
+                println!("{}", serde_json::to_string(&items)?);
+            } else {
+                for service in zzu_cas::Service::ALL {
+                    println!("{:<26} {}", service.key(), service.label());
+                }
+            }
+            Ok(true)
+        }
+        SsoCommand::Url {
+            service,
+            account,
+            device,
+        } => {
+            let service = zzu_cas::Service::from_key(&service)
+                .ok_or_else(|| format!("未知业务系统：{service}（用 `sso list` 查看）"))?;
+            let (cas, _) = cas_login(account, device).await?;
+            let url = cas.service_url(service).await?;
+            if json {
+                println!(
+                    "{}",
+                    json!({ "service": service.key(), "label": service.label(), "url": url })
+                );
+            } else {
+                println!("{}：{url}", service.label());
+            }
+            Ok(true)
+        }
+    }
+}
+
+fn print_plan_module(module: &zzu_cas::PlanModule, depth: usize) {
+    let indent = "  ".repeat(depth);
+    let credits = match (module.required_credits, module.passed_credits) {
+        (Some(required), passed) => format!("{passed:.1}/{required:.1}"),
+        (None, passed) => format!("{passed:.1}"),
+    };
+    let kind = module
+        .kind
+        .clone()
+        .unwrap_or_else(|| "未命名模块".to_string());
+    println!(
+        "{indent}{kind}  {credits} 学分  {}",
+        status_label(&module.status)
+    );
+    for child in &module.children {
+        print_plan_module(child, depth + 1);
+    }
+    for course in &module.courses {
+        let score = course.score.clone().unwrap_or_else(|| "-".to_string());
+        let credits = course
+            .credits
+            .map(|credits| format!("{credits:.1}"))
+            .unwrap_or_else(|| "-".to_string());
+        println!(
+            "{indent}  {}  {credits} 学分  {score}  {}",
+            course.course_name,
+            status_label(&course.status)
+        );
+    }
+}
+
+fn status_label(status: &str) -> &'static str {
+    match status {
+        "passed" => "已通过",
+        "failed" => "未通过",
+        "in_progress" => "在修",
+        "exempt" => "免修",
+        _ => "未修",
     }
 }
 
