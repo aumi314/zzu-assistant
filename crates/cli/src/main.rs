@@ -270,6 +270,14 @@ enum EasCommand {
         account: String,
         #[arg(long)]
         device: Option<String>,
+        #[arg(
+            long,
+            default_value = "text",
+            help = "输出格式：text / json / html / csv"
+        )]
+        format: String,
+        #[arg(long, help = "html/csv 写入文件；缺省或 - 表示打印到标准输出")]
+        output: Option<String>,
     },
     #[command(about = "列出教务单页应用（学业预警、学籍等只能开页面）")]
     Apps,
@@ -310,6 +318,29 @@ enum MailCommand {
         account: String,
         #[arg(long)]
         device: Option<String>,
+    },
+    #[command(about = "发送邮件（真实投递；先 --dry-run 预览，再 --yes 确认）")]
+    Send {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, value_delimiter = ',', help = "收件人，可重复或用逗号分隔")]
+        to: Vec<String>,
+        #[arg(long, value_delimiter = ',', help = "抄送，可重复或用逗号分隔")]
+        cc: Vec<String>,
+        #[arg(long, help = "邮件主题")]
+        subject: String,
+        #[arg(long, help = "正文文本")]
+        body: Option<String>,
+        #[arg(long, value_name = "PATH", help = "从文件读取正文，- 表示标准输入")]
+        body_file: Option<String>,
+        #[arg(long, help = "正文按 HTML 发送")]
+        html: bool,
+        #[arg(long, help = "只打印发送摘要，不投递")]
+        dry_run: bool,
+        #[arg(long, help = "跳过交互确认，直接投递")]
+        yes: bool,
     },
 }
 
@@ -1198,10 +1229,41 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
             }
             Ok(true)
         }
-        EasCommand::Transcript { account, device } => {
+        EasCommand::Transcript {
+            account,
+            device,
+            format,
+            output,
+        } => {
             let client = eas_client(account, device).await?;
             let transcript = client.transcript().await?;
-            if json {
+            let format = format.trim().to_ascii_lowercase();
+            if !matches!(format.as_str(), "text" | "json" | "html" | "csv") {
+                return Err(format!("未知输出格式：{format}（可选 text/json/html/csv）").into());
+            }
+            if format == "html" || format == "csv" {
+                let text = if format == "html" {
+                    transcript.render_html("郑州大学本科成绩单", &zzu_cas::today())
+                } else {
+                    transcript.render_csv()
+                };
+                match output.as_deref() {
+                    Some(path) if !path.is_empty() && path != "-" => {
+                        std::fs::write(path, text.as_bytes())?;
+                        if json {
+                            println!(
+                                "{}",
+                                json!({ "file": path, "format": format, "bytes": text.len() })
+                            );
+                        } else {
+                            println!("已写入 {path}（{format}，{} 字节）", text.len());
+                        }
+                    }
+                    _ => print!("{text}"),
+                }
+                return Ok(true);
+            }
+            if json || format == "json" {
                 println!("{}", serde_json::to_string(&transcript)?);
             } else {
                 match transcript.rank {
@@ -1348,6 +1410,90 @@ async fn run_mail(command: MailCommand, json: bool) -> Result<bool, Box<dyn std:
                 println!("{}", json!({ "url": url }));
             } else {
                 println!("{url}");
+            }
+            Ok(true)
+        }
+        MailCommand::Send {
+            account,
+            device,
+            to,
+            cc,
+            subject,
+            body,
+            body_file,
+            html,
+            dry_run,
+            yes,
+        } => {
+            let text = match (body, body_file.as_deref()) {
+                (Some(text), _) => text,
+                (None, Some("-")) => {
+                    let mut stdin = io::stdin();
+                    let mut buffer = String::new();
+                    io::Read::read_to_string(&mut stdin, &mut buffer)?;
+                    buffer
+                }
+                (None, Some(path)) => std::fs::read_to_string(path)?,
+                (None, None) => return Err("需要 --body 或 --body-file".into()),
+            };
+            let draft = zzu_cas::MailDraft {
+                to,
+                cc,
+                subject,
+                body_text: text,
+                html,
+            };
+            draft.validate()?;
+            let summary = draft.summary();
+            if dry_run {
+                if json {
+                    println!("{}", serde_json::to_string(&summary)?);
+                } else {
+                    println!("收件人：{}", summary.to.join("，"));
+                    if !summary.cc.is_empty() {
+                        println!("抄送：{}", summary.cc.join("，"));
+                    }
+                    println!("主题：{}", summary.subject);
+                    println!(
+                        "正文：{} 字符（{}）",
+                        summary.body_chars, summary.content_type
+                    );
+                    println!("（--dry-run：未发送；去掉该参数并加 --yes 才会真实投递）");
+                }
+                return Ok(true);
+            }
+            if !yes {
+                if !io::stdin().is_terminal() {
+                    return Err("非交互环境需要加 --yes 明确确认发信。".into());
+                }
+                eprint!(
+                    "即将向 {} 发送「{}」。输入 yes 确认：",
+                    summary.to.join("，"),
+                    summary.subject
+                );
+                let mut reply = String::new();
+                io::stdin().read_line(&mut reply)?;
+                if reply.trim() != "yes" {
+                    if json {
+                        println!(
+                            "{}",
+                            json!({ "ok": false, "action": "mail_send", "cancelled": true })
+                        );
+                    } else {
+                        println!("已取消，未发送。");
+                    }
+                    return Ok(false);
+                }
+            }
+            let client = mail_client(account, device).await?;
+            let receipt = client.send(&draft).await?;
+            if json {
+                println!("{}", serde_json::to_string(&receipt)?);
+            } else {
+                match receipt.message_id {
+                    Some(id) => println!("已发送，邮件编号 {id}"),
+                    None => println!("已发送。"),
+                }
             }
             Ok(true)
         }

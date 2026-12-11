@@ -208,7 +208,9 @@
 | 成绩单（按学期归并 + 绩点排名） | ✅ | `crates/zzu-cas/src/transcript.rs` | 归并 / 未评教屏蔽 / 重修去重 / 排名校验单测（4 项） |
 | 教务页面跳转（学业预警、学籍、校历等 10 项） | ✅ | `crates/zzu-cas/src/sso.rs` | 标识往返与地址拼装单测（2 项） |
 | 课表导出日历（RRULE + EXDATE + 时区） | ✅ | `crates/zzu-cas/src/calendar.rs` | 合并 / 断周 / 折行 / 转义单测（4 项） |
-| 成绩单打印件 / 邮件发信 / 图书馆借阅 | ⬜ 未做 | — | — |
+| 成绩单导出（HTML 打印件 / CSV） | ✅ | `crates/zzu-cas/src/transcript.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | HTML 转义 / CSV 引号 / HTML、CSV 渲染单测（2 项） |
+| 邮件发信（Coremail `mbox:compose`，纯文本 / HTML） | ✅ | `crates/zzu-cas/src/mail.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | 草稿校验 / 请求体 / 回执解析单测（4 项）；无真号验证 |
+| 图书馆借阅记录 | ⬜ 未做 | — | 需登录图书馆 OPAC，无凭据无法确证接口 |
 
 **为什么停在教务只读接口**：空教室（分页并发 + 楼栋/房型筛选）与培养方案、邮箱各自是一个独立大模块（libzzu 对应源码合计 >250KB），且解析强依赖真实响应样本；在没有可用账号的前提下无法做端到端验证，只做 stub 单测的收益低于风险。这些留作后续独立迭代。
 

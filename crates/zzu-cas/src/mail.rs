@@ -6,7 +6,8 @@
 //! JSON 接口。网关后端有偶发无响应节点（约 31 秒才故障转移），
 //! 所以换取会话按「多次短超时重试」实现：单次 8 秒、最多 4 次。
 //!
-//! 只做只读：读未读数、读收件箱摘要；读正文、发信、附件一律交给网页版。
+//! 支持读未读数、读收件箱摘要，以及按 Coremail XT 的 `mbox:compose` 接口发送纯文本或 HTML
+//! 邮件；读正文、下载附件仍交给网页版。发信是真实投递，调用方必须先展示摘要并取得确认。
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -301,6 +302,204 @@ impl MailClient {
             .map_err(|error| CasError::Transport(error.to_string()))?;
         parse_messages(&text, page, page_size)
     }
+
+    /// 发送一封邮件，成功后返回服务端回执。
+    ///
+    /// 会话过期时用当前统一身份认证令牌重新换票并重试一次；网络异常不重试，
+    /// 避免同一封邮件被重复投递。
+    ///
+    /// # Errors
+    ///
+    /// 草稿不合法时返回 [`CasError::InvalidInput`]；未登录、令牌失效、网络失败
+    /// 或服务端拒绝投递时返回对应错误。调用方应先调用 [`MailDraft::summary`]
+    /// 展示摘要并取得用户确认。
+    pub async fn send(&self, draft: &MailDraft) -> Result<MailSendReceipt, CasError> {
+        draft.validate()?;
+        let session = self.session().await?;
+        match self.compose(&session.sid, draft).await {
+            Ok(Outcome::Value(receipt)) => Ok(receipt),
+            Ok(Outcome::Expired(_)) => {
+                let refreshed = self.refresh(&session.sid).await?;
+                match self.compose(&refreshed.sid, draft).await? {
+                    Outcome::Value(receipt) => Ok(receipt),
+                    Outcome::Expired(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn compose(
+        &self,
+        sid: &str,
+        draft: &MailDraft,
+    ) -> Result<Outcome<MailSendReceipt>, CasError> {
+        let response = self
+            .api
+            .post(MAIL_JSON_URL)
+            .query(&[("func", "mbox:compose"), ("sid", sid)])
+            .header("Accept", "text/x-json")
+            .json(&draft.body())
+            .send()
+            .await
+            .map_err(|error| CasError::Transport(error.to_string()))?;
+        let text = response
+            .text()
+            .await
+            .map_err(|error| CasError::Transport(error.to_string()))?;
+        parse_send(&text)
+    }
+}
+
+/// 主题字符上限。
+pub const MAX_MAIL_SUBJECT_CHARS: usize = 200;
+/// 正文字符上限。
+pub const MAX_MAIL_BODY_CHARS: usize = 200_000;
+
+/// 待发送的邮件草稿。
+#[derive(Clone, Debug, Default)]
+pub struct MailDraft {
+    /// 收件人地址。
+    pub to: Vec<String>,
+    /// 抄送地址。
+    pub cc: Vec<String>,
+    /// 邮件主题。
+    pub subject: String,
+    /// 邮件正文。
+    pub body_text: String,
+    /// 正文按 HTML 发送。
+    pub html: bool,
+}
+
+/// 发送前给用户确认的摘要。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailDraftSummary {
+    /// 收件人。
+    pub to: Vec<String>,
+    /// 抄送。
+    pub cc: Vec<String>,
+    /// 主题。
+    pub subject: String,
+    /// 正文字符数。
+    pub body_chars: usize,
+    /// 正文类型，`text/plain` 或 `text/html`。
+    pub content_type: String,
+}
+
+/// 发送结果回执。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailSendReceipt {
+    /// 服务端返回的邮件编号（可能缺省）。
+    pub message_id: Option<String>,
+}
+
+impl MailDraft {
+    /// 校验收件人、主题与长度。
+    ///
+    /// # Errors
+    ///
+    /// 收件人为空、地址格式不合法、主题或正文为空、或超出长度上限时返回
+    /// [`CasError::InvalidInput`]。
+    pub fn validate(&self) -> Result<(), CasError> {
+        if self.to.is_empty() {
+            return Err(CasError::InvalidInput("至少需要一个收件人。".to_string()));
+        }
+        for address in self.to.iter().chain(self.cc.iter()) {
+            if !is_mail_address(address) {
+                return Err(CasError::InvalidInput(format!(
+                    "不是合法邮箱地址：{address}"
+                )));
+            }
+        }
+        let subject = self.subject.trim();
+        if subject.is_empty() {
+            return Err(CasError::InvalidInput("邮件主题不能为空。".to_string()));
+        }
+        if subject.chars().count() > MAX_MAIL_SUBJECT_CHARS {
+            return Err(CasError::InvalidInput(format!(
+                "主题超过 {MAX_MAIL_SUBJECT_CHARS} 字。"
+            )));
+        }
+        if self.body_text.trim().is_empty() {
+            return Err(CasError::InvalidInput("邮件正文不能为空。".to_string()));
+        }
+        if self.body_text.chars().count() > MAX_MAIL_BODY_CHARS {
+            return Err(CasError::InvalidInput(format!(
+                "正文超过 {MAX_MAIL_BODY_CHARS} 字。"
+            )));
+        }
+        Ok(())
+    }
+
+    /// 生成确认摘要，用来在真正投递前展示给用户。
+    #[must_use]
+    pub fn summary(&self) -> MailDraftSummary {
+        MailDraftSummary {
+            to: self.to.clone(),
+            cc: self.cc.clone(),
+            subject: self.subject.trim().to_string(),
+            body_chars: self.body_text.chars().count(),
+            content_type: self.content_type().to_string(),
+        }
+    }
+
+    fn content_type(&self) -> &'static str {
+        if self.html { "text/html" } else { "text/plain" }
+    }
+
+    fn body(&self) -> Value {
+        json!({
+            "to": self.to.join(","),
+            "cc": self.cc.join(","),
+            "subject": self.subject.trim(),
+            "content": self.body_text,
+            "contentType": self.content_type(),
+            "saveSent": true,
+        })
+    }
+}
+
+fn is_mail_address(address: &str) -> bool {
+    let address = address.trim();
+    if address.len() < 3
+        || address
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch == ',' || ch == ';')
+    {
+        return false;
+    }
+    match address.split_once('@') {
+        Some((local, domain)) => {
+            !local.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !domain.contains('@')
+        }
+        None => false,
+    }
+}
+
+fn parse_send(text: &str) -> Result<Outcome<MailSendReceipt>, CasError> {
+    let value = match envelope(text) {
+        Ok(value) => value,
+        Err(error) => {
+            if is_expired(&error) {
+                return Ok(Outcome::Expired(error));
+            }
+            return Err(error);
+        }
+    };
+    let message_id = value
+        .get("var")
+        .and_then(|var| var.get("mid").or_else(|| var.get("id")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
+    Ok(Outcome::Value(MailSendReceipt { message_id }))
 }
 
 enum Outcome<T> {
@@ -573,5 +772,72 @@ mod tests {
             parse_messages(r#"{"code":"S_OK","total":0,"var":[]}"#, 1, 20),
             Ok(Outcome::Value(page)) if page.total_pages == 0
         ));
+    }
+}
+
+#[cfg(test)]
+mod send_tests {
+    use super::*;
+
+    fn draft(subject: &str, to: &[&str], body: &str) -> MailDraft {
+        MailDraft {
+            to: to.iter().map(|item| (*item).to_string()).collect(),
+            cc: Vec::new(),
+            subject: subject.to_string(),
+            body_text: body.to_string(),
+            html: false,
+        }
+    }
+
+    #[test]
+    fn rejects_bad_drafts() {
+        assert!(draft("主题", &[], "正文").validate().is_err());
+        assert!(draft("主题", &["not-a-mail"], "正文").validate().is_err());
+        assert!(draft("  ", &["a@b.com"], "正文").validate().is_err());
+        assert!(draft("主题", &["a@b.com"], "   ").validate().is_err());
+        let long = "x".repeat(MAX_MAIL_SUBJECT_CHARS + 1);
+        assert!(draft(&long, &["a@b.com"], "正文").validate().is_err());
+    }
+
+    #[test]
+    fn accepts_normal_draft_and_builds_body() {
+        let item = draft("  成绩单  ", &["a@b.com"], "见附件");
+        item.validate().unwrap();
+        let summary = item.summary();
+        assert_eq!(summary.subject, "成绩单");
+        assert_eq!(summary.body_chars, 3);
+        assert_eq!(summary.content_type, "text/plain");
+        let body = item.body();
+        assert_eq!(body["to"], "a@b.com");
+        assert_eq!(body["subject"], "成绩单");
+        assert_eq!(body["contentType"], "text/plain");
+        assert_eq!(body["saveSent"], true);
+    }
+
+    #[test]
+    fn html_draft_reports_html_content_type() {
+        let mut item = draft("主题", &["a@b.com"], "<b>hi</b>");
+        item.html = true;
+        assert_eq!(item.summary().content_type, "text/html");
+        assert_eq!(item.body()["contentType"], "text/html");
+    }
+
+    #[test]
+    fn parse_send_reads_message_id_and_expiry() {
+        let ok = r#"{"code":"S_OK","var":{"mid":"A1B2"}}"#;
+        match parse_send(ok).unwrap() {
+            Outcome::Value(receipt) => assert_eq!(receipt.message_id.as_deref(), Some("A1B2")),
+            Outcome::Expired(_) => panic!("不应判定为会话过期"),
+        }
+        let empty = r#"{"code":"S_OK"}"#;
+        match parse_send(empty).unwrap() {
+            Outcome::Value(receipt) => assert!(receipt.message_id.is_none()),
+            Outcome::Expired(_) => panic!("不应判定为会话过期"),
+        }
+        let expired = r#"{"code":"FA_INVALID_SESSION","message":"expired"}"#;
+        assert!(matches!(parse_send(expired).unwrap(), Outcome::Expired(_)));
+        let failed =
+            r#"{"result":"error","errorCode":"FA_ILLEGAL_ARGUMENT","errorMessage":"bad rcpt"}"#;
+        assert!(parse_send(failed).is_err());
     }
 }

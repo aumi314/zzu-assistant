@@ -1110,6 +1110,36 @@ async fn eas_export_ics(app: AppHandle, semester: Option<i64>) -> Result<String,
     Ok(path.display().to_string())
 }
 
+/// 生成 HTML 成绩单文本（可直接打印或另存为 PDF）。
+#[tauri::command]
+async fn eas_transcript_html(app: AppHandle) -> Result<String, String> {
+    let transcript = eas_transcript(app).await?;
+    Ok(transcript.render_html("郑州大学本科成绩单", &zzu_cas::today()))
+}
+
+/// 把成绩单导出为 html 或 csv，返回写入的文件路径。
+#[tauri::command]
+async fn eas_export_transcript(app: AppHandle, format: String) -> Result<String, String> {
+    let format = format.trim().to_ascii_lowercase();
+    if format != "html" && format != "csv" {
+        return Err(format!("不支持的导出格式：{format}（可选 html/csv）"));
+    }
+    let transcript = eas_transcript(app.clone()).await?;
+    let text = if format == "html" {
+        transcript.render_html("郑州大学本科成绩单", &zzu_cas::today())
+    } else {
+        transcript.render_csv()
+    };
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|e| format!("找不到下载目录：{e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("无法创建下载目录：{e}"))?;
+    let path = dir.join(format!("zzu-transcript-{}.{format}", zzu_cas::today()));
+    std::fs::write(&path, text).map_err(|e| format!("写入失败：{e}"))?;
+    Ok(path.display().to_string())
+}
+
 // ===================== 邮箱 =====================
 
 /// 建立邮箱客户端：须先登录 CAS。
@@ -1147,6 +1177,28 @@ async fn mail_messages(
 async fn mail_webmail_url(app: AppHandle) -> Result<String, String> {
     let client = ensure_mail(&app).await?;
     client.webmail_url().await.map_err(|e| e.to_string())
+}
+
+/// 发送邮件（真实投递，界面须先让用户确认）。
+#[tauri::command]
+async fn mail_send(
+    app: AppHandle,
+    to: Vec<String>,
+    cc: Vec<String>,
+    subject: String,
+    body: String,
+    html: bool,
+) -> Result<zzu_cas::MailSendReceipt, String> {
+    let draft = zzu_cas::MailDraft {
+        to,
+        cc,
+        subject,
+        body_text: body,
+        html,
+    };
+    draft.validate().map_err(|e| e.to_string())?;
+    let client = ensure_mail(&app).await?;
+    client.send(&draft).await.map_err(|e| e.to_string())
 }
 
 // ===================== 业务系统单点登录 =====================
@@ -1315,11 +1367,14 @@ pub fn run() {
             eas_classrooms,
             eas_plan,
             eas_transcript,
+            eas_transcript_html,
+            eas_export_transcript,
             eas_ics,
             eas_export_ics,
             mail_unread,
             mail_messages,
             mail_webmail_url,
+            mail_send,
             service_list,
             service_link,
             eas_app_list,

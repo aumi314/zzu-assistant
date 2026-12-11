@@ -59,6 +59,9 @@ zzu-campus eas classrooms --account 2021000101 --date 2026-12-12 --min-seats 60 
 zzu-campus eas classrooms --account 2021000101 --all       # 抓取全部页（4 路并发，最多 40 页）
 zzu-campus eas plan      --account 2021000101             # 培养方案完成情况
 zzu-campus eas transcript --account 2021000101            # 完整成绩单（绩点 / 排名）
+zzu-campus eas transcript --account 2021000101 --format html --output 成绩单.html   # 导出 HTML 打印件
+zzu-campus mail send --account 2021000101 --to a@b.com --subject 标题 --body 正文 --dry-run
+zzu-campus mail send --account 2021000101 --to a@b.com --subject 标题 --body 正文 --yes
 zzu-campus eas ics --account 2021000101 -o 课表.ics       # 课表导出为日历
 zzu-campus eas apps                                        # 教务页面清单（学业预警等）
 
@@ -97,9 +100,9 @@ $ zzu-campus isps --json
 
 ### 当前范围
 
-已实现：校园网认证全链路（探测 / 登录 / 下线 / 运营商 / 自助服务踢设备）、统一身份认证（含短信 MFA）、校园卡与电控（余额、账单、校园码、电费充值、网页收银台）、教务（学期 / 课表 / 课表日历导出 / 成绩 / 成绩单 / 考试 / 空教室 / 培养方案 / 教务页面跳转）、邮箱（未读 / 收件箱 / 网页入口）、业务系统单点登录（图书馆、图书馆预约、请假、体育场馆预约、数字后勤、网上办事大厅、书记校长信箱、校园卡、邮箱）。
+已实现：校园网认证全链路（探测 / 登录 / 下线 / 运营商 / 自助服务踢设备）、统一身份认证（含短信 MFA）、校园卡与电控（余额、账单、校园码、电费充值、网页收银台）、教务（学期 / 课表 / 课表日历导出 / 成绩 / 成绩单（含 HTML/CSV 导出） / 考试 / 空教室 / 培养方案 / 教务页面跳转）、邮箱（未读 / 收件箱 / 网页入口 / 发信）、业务系统单点登录（图书馆、图书馆预约、请假、体育场馆预约、数字后勤、网上办事大厅、书记校长信箱、校园卡、邮箱）。
 
-课表可以导出成 `.ics`：同一门课同一时段的多周排课合并成一条带 `RRULE` 的日历事件，停课周写进 `EXDATE`，时区固定 `Asia/Shanghai`，可直接导入系统日历或 Google 日历。学业预警与学籍只在教务单页应用里提供，这里用 `eas apps` / `eas app-url` 生成免登录页面地址，交给浏览器打开。尚未实现：成绩单打印件下载、邮件发信与附件下载、图书馆借阅记录（需登录图书馆 OPAC）。协议规格整理在 [`docs/teishucan-libzzu-study.md`](docs/teishucan-libzzu-study.md)。
+课表可以导出成 `.ics`：同一门课同一时段的多周排课合并成一条带 `RRULE` 的日历事件，停课周写进 `EXDATE`，时区固定 `Asia/Shanghai`，可直接导入系统日历或 Google 日历。学业预警与学籍只在教务单页应用里提供，这里用 `eas apps` / `eas app-url` 生成免登录页面地址，交给浏览器打开。成绩单可导出为自包含 HTML（可直接打印或另存 PDF）或 CSV：`eas transcript --format html|csv --output 文件`，桌面端「成绩单」页签也有「导出 HTML / 导出 CSV」按钮。邮件支持按 Coremail XT 的 `mbox:compose` 真实投递纯文本或 HTML 邮件（`mail send`，先 `--dry-run` 看摘要，再 `--yes` 投递；桌面端两次点击确认）。尚未实现：邮件附件下载与读正文、图书馆借阅记录（需登录图书馆 OPAC）。协议规格整理在 [`docs/teishucan-libzzu-study.md`](docs/teishucan-libzzu-study.md)。
 
 ### 搭配 Agent Skill
 

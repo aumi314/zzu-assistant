@@ -722,3 +722,19 @@ button:disabled {
 .plan-course { margin: 2px 0; font-size: 11px; color: var(--muted); }
 .mail-list, .service-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
 .service-list li button { width: 100%; }
+
+.compose-grid {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.compose-grid textarea {
+  width: 100%;
+  font: inherit;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border: 1px solid #d0d7de;
+  border-radius: 8px;
+  resize: vertical;
+}

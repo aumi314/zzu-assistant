@@ -130,7 +130,17 @@
     easAppList: document.getElementById('eas-app-list'),
     transcriptLoad: document.getElementById('transcript-load'),
     transcriptFeedback: document.getElementById('transcript-feedback'),
-    transcriptView: document.getElementById('transcript-view')
+    transcriptView: document.getElementById('transcript-view'),
+    transcriptHtml: document.getElementById('transcript-html'),
+    transcriptCsv: document.getElementById('transcript-csv'),
+    mailTo: document.getElementById('mail-to'),
+    mailCc: document.getElementById('mail-cc'),
+    mailSubject: document.getElementById('mail-subject'),
+    mailBody: document.getElementById('mail-body'),
+    mailHtml: document.getElementById('mail-html'),
+    mailPreview: document.getElementById('mail-preview'),
+    mailSend: document.getElementById('mail-send'),
+    mailSendFeedback: document.getElementById('mail-send-feedback')
   };
 
   let snapshot = null;
@@ -1465,6 +1475,84 @@
       .then((url) => invoke('open_url', { url }))
       .then(() => setHint(elements.mailFeedback, '已在浏览器中打开。', 'success'))
       .catch((error) => setHint(elements.mailFeedback, readErrorMessage(error), 'error'));
+  });
+
+  function exportTranscript(format) {
+    setHint(elements.transcriptFeedback, `导出 ${format.toUpperCase()}…`);
+    withOperation(() => invoke('eas_export_transcript', { format }), { reportToMain: false })
+      .then((path) => setHint(elements.transcriptFeedback, `已导出到 ${path}`, 'success'))
+      .catch((error) => setHint(elements.transcriptFeedback, readErrorMessage(error), 'error'));
+  }
+
+  elements.transcriptHtml.addEventListener('click', () => exportTranscript('html'));
+  elements.transcriptCsv.addEventListener('click', () => exportTranscript('csv'));
+
+  let mailArmed = null;
+
+  function splitAddresses(value) {
+    return value
+      .split(/[,，;；\s]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+  }
+
+  function readMailDraft() {
+    return {
+      to: splitAddresses(elements.mailTo.value),
+      cc: splitAddresses(elements.mailCc.value),
+      subject: elements.mailSubject.value.trim(),
+      body: elements.mailBody.value,
+      html: elements.mailHtml.checked
+    };
+  }
+
+  elements.mailPreview.addEventListener('click', () => {
+    const draft = readMailDraft();
+    if (!draft.to.length) {
+      setHint(elements.mailSendFeedback, '请先填写收件人', 'error');
+      return;
+    }
+    if (!draft.subject) {
+      setHint(elements.mailSendFeedback, '请先填写主题', 'error');
+      return;
+    }
+    if (!draft.body.trim()) {
+      setHint(elements.mailSendFeedback, '请先填写正文', 'error');
+      return;
+    }
+    const cc = draft.cc.length ? `，抄送 ${draft.cc.join('，')}` : '';
+    setHint(
+      elements.mailSendFeedback,
+      `将发送给 ${draft.to.join('，')}${cc}：${draft.subject}（${draft.body.length} 字，${draft.html ? 'HTML' : '纯文本'}）`
+    );
+  });
+
+  elements.mailSend.addEventListener('click', () => {
+    const draft = readMailDraft();
+    if (!draft.to.length || !draft.subject || !draft.body.trim()) {
+      setHint(elements.mailSendFeedback, '收件人、主题、正文都不能为空', 'error');
+      return;
+    }
+    const signature = JSON.stringify(draft);
+    if (mailArmed !== signature) {
+      mailArmed = signature;
+      elements.mailSend.textContent = '确认发送';
+      setHint(elements.mailSendFeedback, '再点一次「确认发送」才会真实投递，5 秒内有效。');
+      window.setTimeout(() => {
+        mailArmed = null;
+        elements.mailSend.textContent = '发送';
+      }, 5000);
+      return;
+    }
+    mailArmed = null;
+    elements.mailSend.textContent = '发送';
+    setHint(elements.mailSendFeedback, '发送中…');
+    withOperation(() => invoke('mail_send', draft), { reportToMain: false })
+      .then((receipt) => {
+        const id = receipt && receipt.messageId ? `，编号 ${receipt.messageId}` : '';
+        setHint(elements.mailSendFeedback, `已发送${id}`, 'success');
+      })
+      .catch((error) => setHint(elements.mailSendFeedback, readErrorMessage(error), 'error'));
   });
 
   // ---- 业务系统 ----

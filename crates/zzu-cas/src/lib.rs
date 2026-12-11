@@ -33,7 +33,8 @@ pub use ecard::{
     EcardClient, EnergyAccount, EnergyRecharge, PaymentCode, Transaction, TransactionKind,
 };
 pub use mail::{
-    DEFAULT_MAIL_PAGE_SIZE, MAX_MAIL_PAGE_SIZE, MailClient, MailMessage, MailMessagePage,
+    DEFAULT_MAIL_PAGE_SIZE, MAX_MAIL_BODY_CHARS, MAX_MAIL_PAGE_SIZE, MAX_MAIL_SUBJECT_CHARS,
+    MailClient, MailDraft, MailDraftSummary, MailMessage, MailMessagePage, MailSendReceipt,
 };
 pub use models::{MfaStatus, PersonalInfo, SmsChallenge, Tokens};
 pub use plan::{PlanCourse, PlanModule, ProgramCompletion, completion_summary};

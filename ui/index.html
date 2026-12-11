@@ -375,6 +375,8 @@
       <div class="tab-panel" data-panel="transcript" hidden>
         <div class="inline-actions">
           <button id="transcript-load" class="secondary-button compact" type="button">查询成绩单</button>
+          <button id="transcript-html" class="secondary-button compact" type="button">导出 HTML</button>
+          <button id="transcript-csv" class="secondary-button compact" type="button">导出 CSV</button>
           <span id="transcript-feedback" class="inline-hint"></span>
         </div>
         <div id="transcript-view" class="plan-list"></div>
@@ -395,6 +397,41 @@
           <span id="mail-feedback" class="inline-hint"></span>
         </div>
         <ul id="mail-list" class="mail-list"></ul>
+
+        <details class="location-browser">
+          <summary>写邮件（真实投递）</summary>
+          <div class="compose-grid">
+            <label class="field">
+              <span>收件人</span>
+              <input id="mail-to" type="text" placeholder="多个用逗号或空格分隔" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>抄送</span>
+              <input id="mail-cc" type="text" placeholder="可留空" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>主题</span>
+              <input id="mail-subject" type="text" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>正文</span>
+              <textarea id="mail-body" rows="6" placeholder="纯文本正文"></textarea>
+            </label>
+          </div>
+          <label class="switch-row" for="mail-html">
+            <span class="switch-copy">
+              <strong>HTML 正文</strong>
+              <small>勾选后正文按 text/html 发送</small>
+            </span>
+            <input id="mail-html" type="checkbox" class="sr-only">
+            <span class="switch" aria-hidden="true"><i></i></span>
+          </label>
+          <div class="inline-actions">
+            <button id="mail-preview" class="secondary-button compact" type="button">预览摘要</button>
+            <button id="mail-send" class="secondary-button compact" type="button">发送</button>
+            <span id="mail-send-feedback" class="inline-hint"></span>
+          </div>
+        </details>
       </div>
 
       <div class="tab-panel" data-panel="services" hidden>

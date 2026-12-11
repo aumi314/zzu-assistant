@@ -33,6 +33,8 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 不知道可选条件，先看校区/楼栋/房型/节次 | `zzu-campus eas classroom-options --account <账号>` | 是（需登录） |
 | 查培养方案完成情况 | `zzu-campus eas plan --account <账号> [--code 01]` | 是（需登录） |
 | 查完整成绩单（绩点 / 排名） | `zzu-campus eas transcript --account <账号>` | 是（需登录） |
+| 导出成绩单打印件 / 表格 | `zzu-campus eas transcript --account <账号> --format html --output 成绩单.html`（或 `--format csv`） | 是（需登录） |
+| 发邮件（真实投递） | `zzu-campus mail send --account <账号> --to <收件人> --subject <主题> --body <正文> --dry-run`，确认后把 `--dry-run` 换成 `--yes` | 是（需登录，且不可撤销） |
 | 导出课表到日历（.ics） | `zzu-campus eas ics --account <账号> -o 课表.ics` | 是（需登录） |
 | 学业预警 / 学籍 / 校历等教务页面 | `zzu-campus eas apps` / `eas app-url <key> --account <账号>` | 否（含会话票据） |
 | 查邮箱未读 / 收件箱 | `zzu-campus mail unread` / `mail list --page 1` | 是（需登录） |
@@ -81,6 +83,8 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `eas classroom-options`：空教室查询的可选条件，返回 `campuses/buildings/roomTypes/floors/units`（节次含起止时间）。
 - `eas classrooms [--date YYYY-MM-DD] [--campus N] [--buildings 1,2] [--room-types 3] [--floors 2,3] [--min-seats N] [--max-seats N] [--free] [--all] [--page N] [--size N]`：空教室查询，日期缺省为东八区今天。`--free` 只保留当天整天空闲的教室；`--all` 抓取全部页（4 路并发，最多 40 页），适合一次给出候选清单。返回 `items[{id,name,campus,buildingId,occupations[{activityName,startTime,endTime}]}]` 与 `totalItems/totalPages`。
 - `eas plan [--code 01]`：培养方案完成情况，按培养类别展开模块树与课程，返回 `cultivateCode/cultivateName/requiredCredits/passedCredits/takingCredits/progressPercent/modules[]`。
+- `eas transcript --format text|json|html|csv [--output PATH]`：html/csv 走本地渲染，输出自包含页面或 RFC 4180 表格；`--output` 缺省或 `-` 打印到标准输出。
+- `mail send`：先用 `--dry-run` 打印摘要（收件人/主题/字数/正文类型），确认无误再带 `--yes` 真实投递；非交互环境没有 `--yes` 会直接报错。这是不可撤销的对外动作，务必先预览。返回 `{messageId}`（可能为空）。
 - `eas transcript`：完整成绩单，按学期归并（最新在前），返回 `gpa/rank{rank,total}/earnedCredits/semesters[{id,code,name,startDate,credits,gpa,courses[{courseCode,courseName,credits,score,gradePoint,passed,retake,state}]}]`。未完成评教的课程 `score/gradePoint/passed` 为空，不要当成挂科。
 - `eas ics`：把课表导出成 iCalendar 文本，多周同一时段合并为一条 `RRULE` 事件，停课周进 `EXDATE`；`-o` 写文件，缺省打印到标准输出。桌面端「导出日历」按钮写到系统下载目录。
 - `eas apps`：教务单页应用清单（`student_status`、`academic_warnings`、`grades`、`school_calendar` 等 10 项）。`eas app-url <key>` 生成带 `idToken` 的地址，**含会话票据**，只回显给用户本人。
