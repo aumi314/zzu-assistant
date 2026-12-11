@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{
         Mutex,
@@ -15,8 +16,10 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 use zzu_campus::{
-    CHECK_INTERVAL, CampusClient, CampusError, Credentials, NetworkState, REJECTION_COOLDOWN,
+    CHECK_INTERVAL, CampusClient, CampusError, Credentials, NetworkState, OnlineDevice,
+    PortalEncryption, PortalInfo, REJECTION_COOLDOWN, SelfServiceClient,
 };
+use zzu_cas::{CasClient, CasError, MfaStatus, PersonalInfo, SmsChallenge};
 
 use crate::storage::{self, Preferences};
 
@@ -44,6 +47,8 @@ struct Snapshot {
     auto_reconnect: bool,
     autostart: bool,
     has_credentials: bool,
+    use_xor: bool,
+    operator_suffix: String,
     detail: Option<String>,
 }
 
@@ -53,7 +58,16 @@ struct AppState {
     config_file: PathBuf,
     operation: tokio::sync::Mutex<()>,
     last_rejected: Mutex<Option<Instant>>,
+    last_portal: Mutex<Option<PortalInfo>>,
     has_tray: AtomicBool,
+    /// 已登录的 CAS 客户端（惰性建立，登录成功后缓存令牌到凭据库）。
+    cas: Mutex<Option<CasClient>>,
+    /// CAS 设备 ID（首次生成后持久化）。
+    cas_device_id: String,
+    /// 校园卡/电控客户端（惰性建立，共享 CAS 会话）。
+    ecard: Mutex<Option<zzu_cas::EcardClient>>,
+    /// 已签发但尚未兑换的资金写操作票据。
+    pending_writes: Mutex<std::collections::HashMap<String, PendingWrite>>,
 }
 
 impl AppState {
@@ -73,13 +87,21 @@ impl AppState {
                 auto_reconnect: preferences.auto_reconnect,
                 autostart: false,
                 has_credentials: false,
+                use_xor: preferences.use_xor,
+                operator_suffix: preferences.operator_suffix,
                 detail,
             }),
             connection: CampusClient::new(None)?,
-            config_file,
+            config_file: config_file.clone(),
             operation: tokio::sync::Mutex::new(()),
             last_rejected: Mutex::new(None),
+            last_portal: Mutex::new(None),
             has_tray: AtomicBool::new(false),
+            cas: Mutex::new(None),
+            cas_device_id: storage::cas_device_id(&config_file)
+                .unwrap_or_else(|_| "00000000000000000000000000000000".to_owned()),
+            ecard: Mutex::new(None),
+            pending_writes: Mutex::new(std::collections::HashMap::new()),
         })
     }
 
@@ -129,7 +151,6 @@ async fn check(app: &AppHandle, mode: Check) -> Snapshot {
         }
         Err(error) => (Status::Error, Some(error.to_string())),
     };
-
     state.update(app, |current| {
         (current.status, current.detail) = result;
         current.last_checked = now();
@@ -172,7 +193,18 @@ async fn authenticate(
         current.has_credentials = true;
         current.status = Status::Authenticating;
     });
-    match state.connection.authenticate(session, &credentials).await {
+    let snapshot = state.snapshot();
+    let encryption = if snapshot.use_xor {
+        PortalEncryption::Xor
+    } else {
+        PortalEncryption::Plain
+    };
+    let suffix = snapshot.operator_suffix.clone();
+    match state
+        .connection
+        .authenticate_with_suffix(session, &credentials, encryption, &suffix)
+        .await
+    {
         Ok(()) => {
             *state.last_rejected.lock().expect("rejection lock") = None;
             (Status::Reconnected, None)
@@ -211,8 +243,11 @@ async fn reconnect_now(app: AppHandle) -> Snapshot {
 #[tauri::command]
 fn set_auto_reconnect(app: AppHandle, enabled: bool) -> Result<Snapshot, String> {
     let state = app.state::<AppState>();
+    let current = state.snapshot();
     Preferences {
         auto_reconnect: enabled,
+        use_xor: current.use_xor,
+        operator_suffix: current.operator_suffix.clone(),
     }
     .save(&state.config_file)
     .map_err(|_| "无法保存自动重连设置。".to_owned())?;
@@ -221,6 +256,125 @@ fn set_auto_reconnect(app: AppHandle, enabled: bool) -> Result<Snapshot, String>
         tauri::async_runtime::spawn(async move { check(&app, Check::Background).await });
     }
     Ok(current)
+}
+
+/// 在保存前解析当前终端门户信息（用于运营商列表与自助服务）；失败时回退固定地址。
+async fn resolve_portal(state: &AppState) -> Option<PortalInfo> {
+    match zzu_campus::discover_portal_info().await {
+        Ok(info) => {
+            *state.last_portal.lock().expect("portal lock") = Some(info.clone());
+            Some(info)
+        }
+        Err(_) => state.last_portal.lock().expect("portal lock").clone(),
+    }
+}
+
+/// 查询当前网络下门户支持的运营商列表。
+#[tauri::command]
+async fn list_isps(app: AppHandle) -> Result<Vec<zzu_campus::IspInfo>, String> {
+    let portal = resolve_portal(app.state::<AppState>().inner()).await;
+    let client = CampusClient::with_portal(portal.as_ref(), None).map_err(|e| e.to_string())?;
+    let user_ip = portal
+        .as_ref()
+        .map(|info| info.user_ip.to_string())
+        .unwrap_or_else(|| "0.0.0.0".to_owned());
+    client.isps_for(&user_ip).await.map_err(|e| e.to_string())
+}
+
+/// 下拉查询当前终端在线设备（需已保存凭据）。
+#[tauri::command]
+async fn list_online_devices(app: AppHandle) -> Result<Vec<OnlineDevice>, String> {
+    let state = app.state::<AppState>();
+    let portal = resolve_portal(state.inner())
+        .await
+        .ok_or_else(|| "未探测到校园网门户，请先连接校园网。".to_owned())?;
+    let credentials = blocking(storage::credentials)
+        .await?
+        .ok_or_else(|| "尚未保存校园网账号密码。".to_owned())?;
+    let service = SelfServiceClient::new(&portal.portal_server_url).map_err(|e| e.to_string())?;
+    service
+        .login(credentials.account(), credentials.password())
+        .await
+        .map_err(|e| e.to_string())?;
+    let devices = service.online_devices().await.map_err(|e| e.to_string())?;
+    let _ = service.logout().await;
+    Ok(devices)
+}
+
+/// 踢指定会话下线。
+#[tauri::command]
+async fn kick_online_device(app: AppHandle, session_id: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let portal = resolve_portal(state.inner())
+        .await
+        .ok_or_else(|| "未探测到校园网门户，请先连接校园网。".to_owned())?;
+    let credentials = blocking(storage::credentials)
+        .await?
+        .ok_or_else(|| "尚未保存校园网账号密码。".to_owned())?;
+    let service = SelfServiceClient::new(&portal.portal_server_url).map_err(|e| e.to_string())?;
+    service
+        .login(credentials.account(), credentials.password())
+        .await
+        .map_err(|e| e.to_string())?;
+    let result = service
+        .kick_device(&session_id)
+        .await
+        .map_err(|e| e.to_string());
+    let _ = service.logout().await;
+    result
+}
+
+/// 注销当前终端（当前 user_ip）的在线会话。
+#[tauri::command]
+async fn portal_logout(app: AppHandle) -> Result<Snapshot, String> {
+    let state = app.state::<AppState>();
+    let portal = resolve_portal(state.inner())
+        .await
+        .ok_or_else(|| "未探测到校园网门户，请先连接校园网。".to_owned())?;
+    let client = CampusClient::with_portal(Some(&portal), None).map_err(|e| e.to_string())?;
+    let snapshot = state.snapshot();
+    // 用一个合成的会话仅携带 user_ip 完成下线（logout 不校验账号密码）。
+    let session = zzu_campus::CampusSession::from_redirect(&format!(
+        "http://172.16.4.14/a79.htm?wlanuserip={}&wlanacip=0.0.0.0&mac=000000000000",
+        portal.user_ip
+    ))
+    .map_err(|e| e.to_string())?
+    .ok_or_else(|| "无法构造下线会话。".to_owned())?;
+    let encryption = if snapshot.use_xor {
+        PortalEncryption::Xor
+    } else {
+        PortalEncryption::Plain
+    };
+    client
+        .logout(&session, encryption)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(state.update(&app, |current| {
+        current.status = Status::LoginRequired;
+        current.detail = Some("已注销当前终端，需要重新登录。".to_owned());
+    }))
+}
+
+/// 保存运营商后缀与 XOR 开关（下次认证生效）。
+#[tauri::command]
+fn set_operator(
+    app: AppHandle,
+    operator_suffix: String,
+    use_xor: bool,
+) -> Result<Snapshot, String> {
+    let state = app.state::<AppState>();
+    let current = state.snapshot();
+    Preferences {
+        auto_reconnect: current.auto_reconnect,
+        use_xor,
+        operator_suffix: operator_suffix.clone(),
+    }
+    .save(&state.config_file)
+    .map_err(|_| "无法保存运营商设置。".to_owned())?;
+    Ok(state.update(&app, |current| {
+        current.operator_suffix = operator_suffix;
+        current.use_xor = use_xor;
+    }))
 }
 
 #[tauri::command]
@@ -319,6 +473,528 @@ fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+// ===================== CAS 统一身份认证 =====================
+
+/// CAS 登录结果的统一返回给前端。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CasSnapshot {
+    logged_in: bool,
+    detail: Option<String>,
+    user_info: Option<PersonalInfo>,
+    mfa: Option<MfaStatus>,
+}
+
+fn cas_snapshot(logged_in: bool, detail: Option<String>) -> CasSnapshot {
+    CasSnapshot {
+        logged_in,
+        detail,
+        user_info: None,
+        mfa: None,
+    }
+}
+
+/// 从已保存的凭据库取账号密码构建（或复用）CAS 客户端。未保存凭据时报错。
+async fn ensure_cas(app: &AppHandle) -> Result<CasClient, String> {
+    let state = app.state::<AppState>();
+    if let Some(client) = state.cas.lock().expect("cas lock").clone() {
+        return Ok(client);
+    }
+    let credentials = blocking(storage::credentials)
+        .await?
+        .ok_or_else(|| "请先保存统一身份认证账号密码。".to_owned())?;
+    let client = CasClient::new(
+        credentials.account().to_owned(),
+        credentials.password().to_owned(),
+        state.cas_device_id.clone(),
+    )
+    .map_err(|e| e.to_string())?;
+    // 复用已持久化的令牌（若有），避免每次冷启动都重新密码登录挤掉手机端。
+    if let Ok(Some(tokens)) = storage::cas_tokens() {
+        let _ = client.set_tokens(tokens).await;
+    }
+    *state.cas.lock().expect("cas lock") = Some(client.clone());
+    Ok(client)
+}
+
+/// 统一身份认证登录。`save` 成功后把凭据写入系统凭据库。
+#[tauri::command]
+async fn cas_login(
+    app: AppHandle,
+    account: Option<String>,
+    password: Option<String>,
+) -> Result<CasSnapshot, String> {
+    let state = app.state::<AppState>();
+    // 传入新账号密码则先保存。
+    if let (Some(account), Some(password)) = (account.clone(), password.clone()) {
+        let credentials = Credentials::new(account, password).map_err(|e| e.to_string())?;
+        blocking(move || storage::save_credentials(credentials)).await?;
+        // 让下次 ensure_cas 用新凭据重建客户端。
+        *state.cas.lock().expect("cas lock") = None;
+    }
+    let client = ensure_cas(&app).await?;
+    match client.login().await {
+        Ok(()) => {
+            if let Some(tokens) = client.tokens().await {
+                let _ = blocking(move || storage::save_cas_tokens(&tokens)).await;
+            }
+            let info = client.user_info().await.ok();
+            Ok(CasSnapshot {
+                logged_in: true,
+                detail: Some("统一身份认证登录成功。".to_owned()),
+                user_info: info,
+                mfa: None,
+            })
+        }
+        Err(CasError::Authentication {
+            kind: zzu_cas::AuthErrorKind::MfaRequired,
+            ..
+        }) => {
+            let mfa = client.detect_mfa().await.ok();
+            Ok(CasSnapshot {
+                logged_in: false,
+                detail: Some("该账号需要短信二次验证。".to_owned()),
+                user_info: None,
+                mfa,
+            })
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// 查询 CAS 登录状态 + 已登录时的个人信息。
+#[tauri::command]
+async fn cas_status(app: AppHandle) -> Result<CasSnapshot, String> {
+    let state = app.state::<AppState>();
+    let Some(client) = state.cas.lock().expect("cas lock").clone() else {
+        return Ok(cas_snapshot(
+            false,
+            Some("尚未登录统一身份认证。".to_owned()),
+        ));
+    };
+    if !client.is_logged_in().await {
+        return Ok(cas_snapshot(
+            false,
+            Some("尚未登录统一身份认证。".to_owned()),
+        ));
+    }
+    let info = client.user_info().await.ok();
+    Ok(CasSnapshot {
+        logged_in: true,
+        detail: Some("已登录统一身份认证。".to_owned()),
+        user_info: info,
+        mfa: None,
+    })
+}
+
+/// 探测 MFA 要求。
+#[tauri::command]
+async fn cas_detect_mfa(app: AppHandle) -> Result<MfaStatus, String> {
+    let client = ensure_cas(&app).await?;
+    client.detect_mfa().await.map_err(|e| e.to_string())
+}
+
+/// 初始化短信 MFA（返回脱敏手机号），不发送短信。
+#[tauri::command]
+async fn cas_prepare_sms(app: AppHandle) -> Result<SmsChallenge, String> {
+    let client = ensure_cas(&app).await?;
+    client.prepare_sms().await.map_err(|e| e.to_string())
+}
+
+/// 发送短信验证码。
+#[tauri::command]
+async fn cas_send_sms(app: AppHandle) -> Result<SmsChallenge, String> {
+    let client = ensure_cas(&app).await?;
+    client.send_sms().await.map_err(|e| e.to_string())
+}
+
+/// 校验短信验证码完成登录。
+#[tauri::command]
+async fn cas_verify_sms(app: AppHandle, code: String) -> Result<CasSnapshot, String> {
+    let state = app.state::<AppState>();
+    let client = ensure_cas(&app).await?;
+    client.verify_sms(&code).await.map_err(|e| e.to_string())?;
+    if let Some(tokens) = client.tokens().await {
+        let _ = blocking(move || storage::save_cas_tokens(&tokens)).await;
+    }
+    let info = client.user_info().await.ok();
+    // 登录成功后可清除挂起的 MFA 客户端引用以便复用登录态。
+    let _ = &state;
+    Ok(CasSnapshot {
+        logged_in: true,
+        detail: Some("二次验证通过，已登录统一身份认证。".to_owned()),
+        user_info: info,
+        mfa: None,
+    })
+}
+
+/// 退出统一身份认证并清除持久化令牌。
+#[tauri::command]
+async fn cas_logout(app: AppHandle) -> Result<CasSnapshot, String> {
+    let state = app.state::<AppState>();
+    let existing = state.cas.lock().expect("cas lock").clone();
+    if let Some(client) = existing {
+        client.logout().await;
+    }
+    let _ = blocking(storage::clear_cas_tokens).await;
+    *state.cas.lock().expect("cas lock") = None;
+    // 校园卡客户端共享 CAS 会话，一并失效。
+    *state.ecard.lock().expect("ecard lock") = None;
+    Ok(cas_snapshot(false, Some("已退出统一身份认证。".to_owned())))
+}
+
+// ===================== 校园卡 / 电控 =====================
+
+/// 校园卡余额查询结果。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EcardBalance {
+    balance: f64,
+}
+
+/// 建立（或复用）校园卡客户端：须先登录 CAS，共享其会话。
+async fn ensure_ecard(app: &AppHandle) -> Result<zzu_cas::EcardClient, String> {
+    let state = app.state::<AppState>();
+    if let Some(client) = state.ecard.lock().expect("ecard lock").clone() {
+        return Ok(client);
+    }
+    let cas = ensure_cas(app).await?;
+    if !cas.is_logged_in().await {
+        return Err("请先登录统一身份认证后再使用校园卡功能。".to_owned());
+    }
+    let client = zzu_cas::EcardClient::new(cas).map_err(|e| e.to_string())?;
+    client.login().await.map_err(|e| e.to_string())?;
+    *state.ecard.lock().expect("ecard lock") = Some(client.clone());
+    Ok(client)
+}
+
+/// 查询校园卡余额（元）。
+#[tauri::command]
+async fn ecard_balance(app: AppHandle) -> Result<EcardBalance, String> {
+    let client = ensure_ecard(&app).await?;
+    let balance = client.balance().await.map_err(|e| e.to_string())?;
+    Ok(EcardBalance { balance })
+}
+
+/// 逐级检索电控位置目录。`parent` 为空串查区域，`area`/`area-building`/`area-building--level` 逐级下钻。
+#[tauri::command]
+async fn ecard_locations(
+    app: AppHandle,
+    parent: Option<String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let client = ensure_ecard(&app).await?;
+    client
+        .locations(parent.as_deref().unwrap_or(""))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 查询电控账户详情；`room` 省略时用默认房间。
+#[tauri::command]
+async fn ecard_energy(
+    app: AppHandle,
+    room: Option<String>,
+) -> Result<zzu_cas::EnergyAccount, String> {
+    let client = ensure_ecard(&app).await?;
+    client
+        .energy_account(room.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 写操作二次确认票据的有效期（秒）。
+const CONFIRM_TTL_SECONDS: u64 = 120;
+
+/// 待确认的资金写操作。
+#[derive(Clone, Debug)]
+enum PendingWrite {
+    /// 电费充值：房间号、金额（元）、支付密码、签发时刻。
+    EnergyRecharge {
+        room: String,
+        amount: f64,
+        password: String,
+        issued_at: u64,
+    },
+}
+
+impl PendingWrite {
+    fn is_expired(&self, now: u64) -> bool {
+        let issued = match self {
+            Self::EnergyRecharge { issued_at, .. } => *issued_at,
+        };
+        now.saturating_sub(issued) > CONFIRM_TTL_SECONDS
+    }
+}
+
+/// 写操作确认票据（前端持有，兑换时须原样回传）。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteTicket {
+    /// 一次性票据。
+    ticket: String,
+    /// 票据有效期（秒）。
+    expires_in: u64,
+    /// 人类可读的操作摘要，供二次确认弹窗展示。
+    summary: String,
+}
+
+fn now_epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+/// 生成一个不可预测的票据号。
+fn new_ticket() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(now_epoch());
+    hasher.write_u128(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default(),
+    );
+    format!("{:016x}{:016x}", hasher.finish(), now_epoch())
+}
+
+/// 登记一笔待确认的写操作，返回票据。
+fn stage_write(app: &AppHandle, write: PendingWrite, summary: String) -> WriteTicket {
+    let state = app.state::<AppState>();
+    let ticket = new_ticket();
+    state
+        .pending_writes
+        .lock()
+        .expect("pending writes lock")
+        .insert(ticket.clone(), write);
+    WriteTicket {
+        ticket,
+        expires_in: CONFIRM_TTL_SECONDS,
+        summary,
+    }
+}
+
+/// 取出票据对应的写操作；不存在或已过期时返回错误（票据一律作废）。
+fn take_write(app: &AppHandle, ticket: &str) -> Result<PendingWrite, String> {
+    let state = app.state::<AppState>();
+    let pending = state
+        .pending_writes
+        .lock()
+        .expect("pending writes lock")
+        .remove(ticket)
+        .ok_or_else(|| "确认票据无效或已被使用，请重新发起。".to_owned())?;
+    if pending.is_expired(now_epoch()) {
+        return Err("确认票据已过期，请重新发起。".to_owned());
+    }
+    Ok(pending)
+}
+
+/// 第一步：校验参数并签发「电费充值」确认票据（不扣款）。
+#[tauri::command]
+async fn ecard_prepare_energy_recharge(
+    app: AppHandle,
+    room: String,
+    amount: f64,
+    password: String,
+) -> Result<WriteTicket, String> {
+    if password.trim().is_empty() {
+        return Err("支付密码不能为空。".to_owned());
+    }
+    if !amount.is_finite() || amount <= 0.0 {
+        return Err("充值金额必须大于 0。".to_owned());
+    }
+    // 先查一次账户，确认房间可读，避免对无效房间发起扣款。
+    let client = ensure_ecard(&app).await?;
+    let account = client
+        .energy_account(Some(&room))
+        .await
+        .map_err(|e| e.to_string())?;
+    let summary = format!(
+        "为房间 {} 充值 {:.2} 元电费，将从校园卡余额扣款（当前卡余额约 {} 元）",
+        account.room_name.as_deref().unwrap_or(&room),
+        amount,
+        account
+            .card_balance
+            .map_or_else(|| "未知".to_owned(), |b| format!("{b:.2}"))
+    );
+    Ok(stage_write(
+        &app,
+        PendingWrite::EnergyRecharge {
+            room,
+            amount,
+            password,
+            issued_at: now_epoch(),
+        },
+        summary,
+    ))
+}
+
+/// 第二步：兑换票据并真正扣款。
+#[tauri::command]
+async fn ecard_confirm_energy_recharge(
+    app: AppHandle,
+    ticket: String,
+) -> Result<zzu_cas::EnergyRecharge, String> {
+    let PendingWrite::EnergyRecharge {
+        room,
+        amount,
+        password,
+        ..
+    } = take_write(&app, &ticket)?;
+    let client = ensure_ecard(&app).await?;
+    client
+        .recharge_energy(&password, amount, &room)
+        .await
+        .map_err(|e| match e {
+            zzu_cas::CasError::PaymentUncertain(message) => {
+                format!("{message}。请先刷新余额或查看账单后再决定是否重试。")
+            }
+            other => other.to_string(),
+        })
+}
+
+/// 查询账单流水（`startDate`/`endDate` 为 `YYYY-MM-DD`）。
+#[tauri::command]
+async fn ecard_transactions(
+    app: AppHandle,
+    start_date: String,
+    end_date: String,
+    kind: Option<String>,
+    page: Option<u32>,
+    page_size: Option<u32>,
+) -> Result<Vec<zzu_cas::Transaction>, String> {
+    let kind = match kind.as_deref() {
+        None | Some("") => None,
+        Some("consumption") => Some(zzu_cas::TransactionKind::Consumption),
+        Some("recharge") => Some(zzu_cas::TransactionKind::Recharge),
+        Some("subsidy") => Some(zzu_cas::TransactionKind::Subsidy),
+        Some(other) => return Err(format!("未知的交易类别：{other}")),
+    };
+    let client = ensure_ecard(&app).await?;
+    client
+        .transactions(&start_date, &end_date, kind, page.unwrap_or(1), page_size)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 查询在线校园码（动态付款码）。
+#[tauri::command]
+async fn ecard_payment_code(app: AppHandle) -> Result<zzu_cas::PaymentCode, String> {
+    let client = ensure_ecard(&app).await?;
+    client.payment_code().await.map_err(|e| e.to_string())
+}
+
+/// 查询网页充值面额与开放状态。
+#[tauri::command]
+async fn ecard_recharge_config(app: AppHandle) -> Result<zzu_cas::RechargeConfig, String> {
+    let client = ensure_ecard(&app).await?;
+    client.recharge_config().await.map_err(|e| e.to_string())
+}
+
+/// 创建网页充值订单（不扣校园卡余额，仅生成收银台订单）。
+#[tauri::command]
+async fn ecard_create_recharge_order(
+    app: AppHandle,
+    amount: f64,
+) -> Result<zzu_cas::RechargeOrder, String> {
+    let client = ensure_ecard(&app).await?;
+    client
+        .create_recharge_order(amount)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 查询订单可用支付渠道。
+#[tauri::command]
+async fn ecard_payment_channels(
+    app: AppHandle,
+    order: zzu_cas::RechargeOrder,
+) -> Result<Vec<zzu_cas::PaymentChannel>, String> {
+    let client = ensure_ecard(&app).await?;
+    client
+        .payment_channels(&order)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 预支付，返回拉起第三方支付的跳转链接或表单。
+#[tauri::command]
+async fn ecard_prepare_payment(
+    app: AppHandle,
+    order: zzu_cas::RechargeOrder,
+    channel: zzu_cas::PaymentChannel,
+) -> Result<zzu_cas::PaymentAction, String> {
+    let client = ensure_ecard(&app).await?;
+    client
+        .prepare_payment(&order, &channel, zzu_cas::PaymentDevice::Android)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+// ===================== 教务（EAS） =====================
+
+/// 建立教务客户端：须先登录 CAS，直接复用其 `user_token`。
+async fn ensure_eas(app: &AppHandle) -> Result<zzu_cas::EasClient, String> {
+    let cas = ensure_cas(app).await?;
+    if !cas.is_logged_in().await {
+        return Err("请先登录统一身份认证后再使用教务功能。".to_owned());
+    }
+    zzu_cas::EasClient::new(cas).map_err(|e| e.to_string())
+}
+
+/// 列出可见学期（最新在前）。
+#[tauri::command]
+async fn eas_semesters(app: AppHandle) -> Result<Vec<zzu_cas::Semester>, String> {
+    let client = ensure_eas(&app).await?;
+    client.semesters().await.map_err(|e| e.to_string())
+}
+
+/// 查询课表；`semester` 省略时取当前学期，`week` 省略时不按周过滤。
+#[tauri::command]
+async fn eas_timetable(
+    app: AppHandle,
+    semester: Option<i64>,
+    week: Option<u32>,
+    experiments: Option<bool>,
+) -> Result<Vec<zzu_cas::CourseSession>, String> {
+    let client = ensure_eas(&app).await?;
+    let mut sessions = client
+        .timetable(semester, experiments.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(week) = week {
+        sessions.retain(|session| session.week_index == Some(week));
+    }
+    Ok(sessions)
+}
+
+/// 查询成绩；`semester` 为学期名称关键词过滤。
+#[tauri::command]
+async fn eas_grades(
+    app: AppHandle,
+    semester: Option<String>,
+) -> Result<Vec<zzu_cas::GradeEntry>, String> {
+    let client = ensure_eas(&app).await?;
+    let mut grades = client.grades().await.map_err(|e| e.to_string())?;
+    if let Some(keyword) = semester.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        grades.retain(|grade| {
+            grade
+                .semester
+                .as_deref()
+                .is_some_and(|name| name.contains(keyword))
+        });
+    }
+    Ok(grades)
+}
+
+/// 查询待考安排。
+#[tauri::command]
+async fn eas_exams(app: AppHandle) -> Result<Vec<zzu_cas::ExamEntry>, String> {
+    let client = ensure_eas(&app).await?;
+    client.exams().await.map_err(|e| e.to_string())
+}
+
 async fn background(app: AppHandle) {
     let state = app.state::<AppState>();
     let handle = app.clone();
@@ -355,8 +1031,35 @@ pub fn run() {
             reconnect_now,
             set_auto_reconnect,
             set_autostart,
+            set_operator,
+            list_isps,
+            list_online_devices,
+            kick_online_device,
+            portal_logout,
             save_credentials,
-            clear_credentials
+            clear_credentials,
+            cas_login,
+            cas_status,
+            cas_detect_mfa,
+            cas_prepare_sms,
+            cas_send_sms,
+            cas_verify_sms,
+            cas_logout,
+            ecard_balance,
+            ecard_locations,
+            ecard_energy,
+            ecard_prepare_energy_recharge,
+            ecard_confirm_energy_recharge,
+            ecard_transactions,
+            ecard_payment_code,
+            ecard_recharge_config,
+            ecard_create_recharge_order,
+            ecard_payment_channels,
+            ecard_prepare_payment,
+            eas_semesters,
+            eas_timetable,
+            eas_grades,
+            eas_exams
         ])
         .setup(|app| {
             let handle = app.handle();

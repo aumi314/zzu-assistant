@@ -1,6 +1,7 @@
 [workspace]
-members = ["crates/campus", "crates/cli", "src-tauri"]
+members = ["crates/campus", "crates/cli", "crates/zzu-cas", "src-tauri"]
 default-members = ["crates/campus", "crates/cli"]
+exclude = ["third_party"]
 resolver = "3"
 
 [workspace.package]

@@ -31,7 +31,78 @@
     feedback: document.getElementById('form-feedback'),
     saveButton: document.getElementById('save-credentials'),
     clearButton: document.getElementById('clear-credentials'),
-    credentialBadge: document.getElementById('credential-badge')
+    credentialBadge: document.getElementById('credential-badge'),
+    operatorSuffix: document.getElementById('operator-suffix'),
+    saveOperator: document.getElementById('save-operator'),
+    refreshIsps: document.getElementById('refresh-isps'),
+    operatorFeedback: document.getElementById('operator-feedback'),
+    refreshDevices: document.getElementById('refresh-devices'),
+    devicesFeedback: document.getElementById('devices-feedback'),
+    deviceList: document.getElementById('device-list'),
+    portalLogout: document.getElementById('portal-logout'),
+    useXor: document.getElementById('use-xor'),
+    casLogin: document.getElementById('cas-login'),
+    casLogout: document.getElementById('cas-logout'),
+    casFeedback: document.getElementById('cas-feedback'),
+    casProfile: document.getElementById('cas-profile'),
+    casMfa: document.getElementById('cas-mfa'),
+    casMfaHint: document.getElementById('cas-mfa-hint'),
+    casSendSms: document.getElementById('cas-send-sms'),
+    casSmsCode: document.getElementById('cas-sms-code'),
+    casVerifySms: document.getElementById('cas-verify-sms'),
+    ecardBalance: document.getElementById('ecard-balance'),
+    ecardBalanceValue: document.getElementById('ecard-balance-value'),
+    ecardDefaultEnergy: document.getElementById('ecard-default-energy'),
+    ecardEnergyFeedback: document.getElementById('ecard-energy-feedback'),
+    ecardEnergyCard: document.getElementById('ecard-energy-card'),
+    ecardFeedback: document.getElementById('ecard-feedback'),
+    locationPath: document.getElementById('location-path'),
+    locationBack: document.getElementById('location-back'),
+    locationQuery: document.getElementById('location-query'),
+    locationList: document.getElementById('location-list'),
+    rechargeRoom: document.getElementById('recharge-room'),
+    rechargeAmount: document.getElementById('recharge-amount'),
+    rechargePassword: document.getElementById('recharge-password'),
+    rechargeEnergy: document.getElementById('recharge-energy'),
+    rechargeFeedback: document.getElementById('recharge-feedback'),
+    rechargeConfirm: document.getElementById('recharge-confirm'),
+    rechargeSummary: document.getElementById('recharge-summary'),
+    rechargeConfirmYes: document.getElementById('recharge-confirm-yes'),
+    rechargeConfirmNo: document.getElementById('recharge-confirm-no'),
+    paymentCode: document.getElementById('payment-code'),
+    paymentCodeFeedback: document.getElementById('payment-code-feedback'),
+    paymentCodeBox: document.getElementById('payment-code-box'),
+    paymentCodeValue: document.getElementById('payment-code-value'),
+    paymentCodeMeta: document.getElementById('payment-code-meta'),
+    txnStart: document.getElementById('txn-start'),
+    txnEnd: document.getElementById('txn-end'),
+    txnKind: document.getElementById('txn-kind'),
+    txnQuery: document.getElementById('txn-query'),
+    txnFeedback: document.getElementById('txn-feedback'),
+    txnList: document.getElementById('txn-list'),
+    rechargeConfig: document.getElementById('recharge-config'),
+    rechargeConfigFeedback: document.getElementById('recharge-config-feedback'),
+    rechargeAmounts: document.getElementById('recharge-amounts'),
+    createOrder: document.getElementById('create-order'),
+    orderFeedback: document.getElementById('order-feedback'),
+    orderBox: document.getElementById('order-box'),
+    orderSummary: document.getElementById('order-summary'),
+    loadChannels: document.getElementById('load-channels'),
+    openCheckout: document.getElementById('open-checkout'),
+    channelList: document.getElementById('channel-list'),
+    easSemester: document.getElementById('eas-semester'),
+    easLoadTimetable: document.getElementById('eas-load-timetable'),
+    easWeek: document.getElementById('eas-week'),
+    easTimetableFeedback: document.getElementById('eas-timetable-feedback'),
+    easTimetable: document.getElementById('eas-timetable'),
+    easGradeFilter: document.getElementById('eas-grade-filter'),
+    easLoadGrades: document.getElementById('eas-load-grades'),
+    easGradesFeedback: document.getElementById('eas-grades-feedback'),
+    easGradeList: document.getElementById('eas-grade-list'),
+    easLoadExams: document.getElementById('eas-load-exams'),
+    easExamsFeedback: document.getElementById('eas-exams-feedback'),
+    easExamList: document.getElementById('eas-exam-list'),
+    easFeedback: document.getElementById('eas-feedback')
   };
 
   let snapshot = null;
@@ -120,6 +191,13 @@
 
     elements.account.placeholder = hasCredentials ? '输入新账号以更新凭据' : '请输入校园网账号';
     elements.password.placeholder = hasCredentials ? '输入密码以更新凭据' : '请输入密码';
+
+    if (typeof data.operator_suffix === 'string') {
+      elements.operatorSuffix.value = data.operator_suffix;
+    }
+    if (typeof data.use_xor === 'boolean') {
+      elements.useXor.checked = data.use_xor;
+    }
   }
 
   function applySnapshot(data) {
@@ -136,7 +214,9 @@
     renderState(data);
   }
 
-  function withOperation(run) {
+  /// 包一层「操作中」状态：成功返回数据，失败抛出错误交给调用方处理。
+  function withOperation(run, options) {
+    const reportToMain = !options || options.reportToMain !== false;
     operationPending = true;
     if (snapshot) {
       renderState(snapshot);
@@ -145,7 +225,10 @@
       .then(run)
       .then((data) => {
         operationPending = false;
-        applySnapshot(data);
+        // 只有带 status 的返回值才是校园网状态快照，其余业务数据不覆盖主状态。
+        if (data && typeof data === 'object' && typeof data.status === 'string') {
+          applySnapshot(data);
+        }
         return data;
       })
       .catch((error) => {
@@ -153,8 +236,10 @@
         if (snapshot) {
           renderState(snapshot);
         }
-        setFeedback(readErrorMessage(error), 'error');
-        return null;
+        if (reportToMain) {
+          setFeedback(readErrorMessage(error), 'error');
+        }
+        throw error;
       });
   }
 
@@ -172,12 +257,12 @@
     const canReconnect = ['login_required', 'missing_credentials', 'rejected', 'cooldown'];
     const command = canReconnect.includes(snapshot?.status) ? 'reconnect_now' : 'check_now';
     setFeedback('');
-    withOperation(() => invoke(command));
+    withOperation(() => invoke(command)).catch(() => {});
   });
 
   function setToggle(command, enabled) {
     setFeedback('');
-    withOperation(() => invoke(command, { enabled }));
+    withOperation(() => invoke(command, { enabled })).catch(() => {});
   }
 
   elements.autoReconnect.addEventListener('change', (event) => {
@@ -215,6 +300,849 @@
         setFeedback('凭据已清除。', 'success');
       }
     });
+  });
+
+  // ---- 网络工具：Tabs ----
+  const tabs = Array.from(document.querySelectorAll('.tab'));
+  const panels = Array.from(document.querySelectorAll('.tab-panel'));
+
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const name = tab.dataset.tab;
+      tabs.forEach((item) => item.classList.toggle('is-active', item === tab));
+      panels.forEach((panel) => {
+        panel.hidden = panel.dataset.panel !== name;
+      });
+      if (name === 'eas') {
+        loadEasSemesters();
+      }
+    });
+  });
+
+  function setHint(element, message, kind) {
+    element.textContent = message;
+    if (kind) {
+      element.dataset.kind = kind;
+    } else {
+      delete element.dataset.kind;
+    }
+  }
+
+  elements.saveOperator.addEventListener('click', () => {
+    setHint(elements.operatorFeedback, '');
+    withOperation(() =>
+      invoke('set_operator', {
+        operatorSuffix: elements.operatorSuffix.value,
+        useXor: elements.useXor.checked
+      })
+    ).then((data) => {
+      if (data) {
+        setHint(elements.operatorFeedback, '已保存，下次重连生效。', 'success');
+      }
+    });
+  });
+
+  elements.refreshIsps.addEventListener('click', () => {
+    setHint(elements.operatorFeedback, '识别中…');
+    invoke('list_isps')
+      .then((isps) => {
+        if (!Array.isArray(isps) || isps.length === 0) {
+          setHint(elements.operatorFeedback, '未识别到运营商列表。');
+          return;
+        }
+        const names = isps.map((isp) => `${isp.name || ''}${isp.suffix || ''}`).join('、');
+        setHint(elements.operatorFeedback, `当前可用：${names}`, 'success');
+      })
+      .catch((error) => setHint(elements.operatorFeedback, readErrorMessage(error), 'error'));
+  });
+
+  function renderDevices(devices) {
+    elements.deviceList.innerHTML = '';
+    if (!Array.isArray(devices)) {
+      return;
+    }
+    devices.forEach((device) => {
+      const item = document.createElement('li');
+      item.className = 'device-item';
+
+      const info = document.createElement('div');
+      info.className = 'device-info';
+      const title = document.createElement('strong');
+      title.textContent = device.ip || device.mac || '未知设备';
+      const meta = document.createElement('small');
+      meta.textContent = [device.mac, device.location, device.loginTime]
+        .filter(Boolean)
+        .join(' · ');
+      info.append(title, meta);
+
+      const kick = document.createElement('button');
+      kick.type = 'button';
+      kick.textContent = '下线';
+      kick.addEventListener('click', () => {
+        kick.disabled = true;
+        withOperation(() => invoke('kick_online_device', { sessionId: device.sessionId }), { reportToMain: false })
+          .then(() => setHint(elements.devicesFeedback, '已发送下线指令。', 'success'))
+          .catch((error) => setHint(elements.devicesFeedback, readErrorMessage(error), 'error'));
+      });
+
+      item.append(info, kick);
+      elements.deviceList.append(item);
+    });
+  }
+
+  elements.refreshDevices.addEventListener('click', () => {
+    setHint(elements.devicesFeedback, '查询中…');
+    invoke('list_online_devices')
+      .then((devices) => {
+        renderDevices(devices);
+        const count = Array.isArray(devices) ? devices.length : 0;
+        setHint(elements.devicesFeedback, `共 ${count} 台在线设备。`);
+      })
+      .catch((error) => setHint(elements.devicesFeedback, readErrorMessage(error), 'error'));
+  });
+
+  elements.portalLogout.addEventListener('click', () => {
+    setHint(elements.devicesFeedback, '正在注销…');
+    withOperation(() => invoke('portal_logout'), { reportToMain: false })
+      .then((data) => {
+        if (data) {
+          setHint(elements.devicesFeedback, '已注销当前终端。', 'success');
+        }
+      })
+      .catch((error) => setHint(elements.devicesFeedback, readErrorMessage(error), 'error'));
+  });
+
+  // ---- 统一身份认证（CAS）----
+  function setCasFeedback(message, kind) {
+    elements.casFeedback.textContent = message;
+    if (kind) {
+      elements.casFeedback.dataset.kind = kind;
+    } else {
+      delete elements.casFeedback.dataset.kind;
+    }
+  }
+
+  function renderCasProfile(info) {
+    if (!info) {
+      elements.casProfile.hidden = true;
+      elements.casProfile.innerHTML = '';
+      return;
+    }
+    elements.casProfile.hidden = false;
+    elements.casProfile.innerHTML = '';
+    const name = document.createElement('strong');
+    name.textContent = info.name || info.uid || '已登录';
+    const meta = document.createElement('small');
+    meta.textContent = [info.uid, info.identityTypeName, info.organizationName]
+      .filter(Boolean)
+      .join(' · ');
+    elements.casProfile.append(name, meta);
+  }
+
+  function applyCasSnapshot(data) {
+    const loggedIn = data && data.loggedIn;
+    renderCasProfile(loggedIn ? data.userInfo : null);
+    elements.casLogin.hidden = Boolean(loggedIn);
+    elements.casLogout.hidden = !loggedIn;
+    elements.casMfa.hidden = true;
+  }
+
+  function showMfa(status) {
+    elements.casMfa.hidden = false;
+    elements.casLogin.hidden = true;
+    elements.casLogout.hidden = true;
+    const phone = status && status.securePhone ? `（${status.securePhone}）` : '';
+    setHint(elements.casMfaHint, `需要短信二次验证${phone}，请先发送验证码。`);
+  }
+
+  elements.casLogin.addEventListener('click', () => {
+    // 复用已保存的校园网账号密码登录统一认证。
+    setCasFeedback('正在登录…');
+    elements.casLogin.disabled = true;
+    invoke('cas_login', {})
+      .then((data) => {
+        if (data && data.loggedIn) {
+          applyCasSnapshot(data);
+          setCasFeedback(data.detail || '登录成功。', 'success');
+        } else if (data && data.mfa && data.mfa.isRequired) {
+          showMfa(data.mfa);
+          setCasFeedback(data.detail || '需要二次验证。');
+        } else {
+          applyCasSnapshot(data);
+          setCasFeedback((data && data.detail) || '登录状态不明。');
+        }
+      })
+      .catch((error) => setCasFeedback(readErrorMessage(error), 'error'))
+      .finally(() => {
+        elements.casLogin.disabled = false;
+      });
+  });
+
+  elements.casSendSms.addEventListener('click', () => {
+    setHint(elements.casMfaHint, '正在发送…');
+    invoke('cas_send_sms')
+      .then((challenge) => {
+        const phone = challenge && challenge.securePhone ? `（${challenge.securePhone}）` : '';
+        setHint(elements.casMfaHint, `验证码已发送${phone}，请查收。`, 'success');
+      })
+      .catch((error) => setHint(elements.casMfaHint, readErrorMessage(error), 'error'));
+  });
+
+  elements.casVerifySms.addEventListener('click', () => {
+    const code = elements.casSmsCode.value.trim();
+    if (!code) {
+      setCasFeedback('请输入短信验证码。', 'error');
+      return;
+    }
+    setCasFeedback('正在验证…');
+    invoke('cas_verify_sms', { code })
+      .then((data) => {
+        elements.casSmsCode.value = '';
+        applyCasSnapshot(data);
+        setCasFeedback(data.detail || '验证通过。', 'success');
+      })
+      .catch((error) => setCasFeedback(readErrorMessage(error), 'error'));
+  });
+
+  elements.casLogout.addEventListener('click', () => {
+    setCasFeedback('正在退出…');
+    invoke('cas_logout')
+      .then((data) => {
+        applyCasSnapshot(data);
+        setCasFeedback((data && data.detail) || '已退出。', 'success');
+      })
+      .catch((error) => setCasFeedback(readErrorMessage(error), 'error'));
+  });
+
+  // 打开「统一认证」tab 时刷新一次状态。
+  tabs
+    .filter((tab) => tab.dataset.tab === 'cas')
+    .forEach((tab) => {
+      tab.addEventListener('click', () => {
+        invoke('cas_status')
+          .then((data) => {
+            applyCasSnapshot(data);
+            if (data && data.loggedIn) {
+              setCasFeedback(data.detail || '已登录。', 'success');
+            }
+          })
+          .catch(() => {});
+      });
+    });
+
+  // ---- 校园卡 / 电控 ----
+  function setEcardFeedback(message, kind) {
+    elements.ecardFeedback.textContent = message;
+    if (kind) {
+      elements.ecardFeedback.dataset.kind = kind;
+    } else {
+      delete elements.ecardFeedback.dataset.kind;
+    }
+  }
+
+  function renderEnergyCard(data) {
+    if (!data) {
+      elements.ecardEnergyCard.hidden = true;
+      elements.ecardEnergyCard.innerHTML = '';
+      return;
+    }
+    elements.ecardEnergyCard.hidden = false;
+    elements.ecardEnergyCard.innerHTML = '';
+    const room = document.createElement('div');
+    room.className = 'energy-room';
+    room.textContent = data.roomName ? `${data.roomName}（${data.room}）` : data.room;
+    elements.ecardEnergyCard.appendChild(room);
+    const rows = [
+      ['剩余电量', `${data.remainingEnergy ?? '-'} 度`],
+      ['电价', data.unitPrice != null ? `${data.unitPrice} 元/度` : '-'],
+      ['电费余额', data.electricityBalance != null ? `${data.electricityBalance} 元` : '-'],
+      ['卡余额', data.cardBalance != null ? `${data.cardBalance} 元` : '-'],
+      ['表计状态', data.status || '-']
+    ];
+    for (const [label, value] of rows) {
+      const row = document.createElement('div');
+      row.className = 'energy-row';
+      const l = document.createElement('span');
+      l.textContent = label;
+      const v = document.createElement('strong');
+      v.textContent = value;
+      row.append(l, v);
+      elements.ecardEnergyCard.appendChild(row);
+    }
+  }
+
+  elements.ecardBalance.addEventListener('click', () => {
+    elements.ecardBalanceValue.textContent = '查询中…';
+    invoke('ecard_balance')
+      .then((data) => {
+        elements.ecardBalanceValue.textContent = `卡余额：${data.balance} 元`;
+      })
+      .catch((error) => {
+        elements.ecardBalanceValue.textContent = '';
+        setEcardFeedback(readErrorMessage(error), 'error');
+      });
+  });
+
+  elements.ecardDefaultEnergy.addEventListener('click', () => {
+    setHint(elements.ecardEnergyFeedback, '查询中…');
+    invoke('ecard_energy', {})
+      .then((data) => {
+        setHint(elements.ecardEnergyFeedback, '');
+        renderEnergyCard(data);
+      })
+      .catch((error) => setHint(elements.ecardEnergyFeedback, readErrorMessage(error), 'error'));
+  });
+
+  // 房间目录浏览：path 元素栈（每层 {parent, id, label}）。
+  const locationStack = [];
+  const locationLevelNames = ['区域', '楼栋', '单元/楼层', '房间'];
+
+  function currentParent() {
+    if (locationStack.length === 0) {
+      return '';
+    }
+    const last = locationStack[locationStack.length - 1];
+    return last.id;
+  }
+
+  function renderLocationPath() {
+    if (locationStack.length === 0) {
+      elements.locationPath.textContent = '未选择';
+      elements.locationBack.disabled = true;
+      elements.locationQuery.disabled = true;
+      return;
+    }
+    elements.locationPath.textContent = locationStack.map((s) => s.label).join(' / ');
+    elements.locationBack.disabled = false;
+    const isRoom = locationStack.length === 4;
+    elements.locationQuery.disabled = !isRoom;
+  }
+
+  function loadLocations(parent) {
+    elements.locationList.innerHTML = '';
+    const hint = document.createElement('li');
+    hint.textContent = '加载中…';
+    hint.style.color = 'var(--muted)';
+    hint.style.fontSize = '12px';
+    elements.locationList.appendChild(hint);
+    invoke('ecard_locations', { parent })
+      .then((map) => {
+        elements.locationList.innerHTML = '';
+        const entries = Object.entries(map || {});
+        if (entries.length === 0) {
+          setEcardFeedback('该层没有下级位置。');
+          return;
+        }
+        for (const [id, name] of entries) {
+          const li = document.createElement('li');
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = name;
+          btn.addEventListener('click', () => {
+            // 房间是第 4 级（索引 3），选中即结束下钻。
+            locationStack.push({ parent, id, label: name });
+            renderLocationPath();
+            if (locationStack.length >= 4) {
+              elements.locationList.innerHTML = '';
+            } else {
+              loadLocations(id);
+            }
+          });
+          li.appendChild(btn);
+          elements.locationList.appendChild(li);
+        }
+      })
+      .catch((error) => {
+        elements.locationList.innerHTML = '';
+        setEcardFeedback(readErrorMessage(error), 'error');
+      });
+  }
+
+  elements.locationBack.addEventListener('click', () => {
+    if (locationStack.length === 0) {
+      return;
+    }
+    locationStack.pop();
+    renderLocationPath();
+    loadLocations(currentParent());
+  });
+
+  elements.locationQuery.addEventListener('click', () => {
+    if (locationStack.length < 4) {
+      return;
+    }
+    const room = locationStack[locationStack.length - 1].id;
+    setHint(elements.ecardEnergyFeedback, '查询中…');
+    invoke('ecard_energy', { room })
+      .then((data) => {
+        setHint(elements.ecardEnergyFeedback, '');
+        renderEnergyCard(data);
+      })
+      .catch((error) => setHint(elements.ecardEnergyFeedback, readErrorMessage(error), 'error'));
+  });
+
+  // 打开「校园卡」tab 时初始化房间目录（区域层）。
+  tabs
+    .filter((tab) => tab.dataset.tab === 'ecard')
+    .forEach((tab) => {
+      tab.addEventListener('click', () => {
+        locationStack.length = 0;
+        renderLocationPath();
+        loadLocations('');
+      });
+    });
+
+  // ---- 电费充值（二次确认）----
+  let pendingTicket = null;
+
+  function resetRechargeConfirm() {
+    pendingTicket = null;
+    elements.rechargeConfirm.hidden = true;
+    elements.rechargeSummary.textContent = '';
+  }
+
+  elements.rechargeEnergy.addEventListener('click', () => {
+    const room = elements.rechargeRoom.value.trim();
+    const amount = Number.parseFloat(elements.rechargeAmount.value);
+    const password = elements.rechargePassword.value;
+    if (!room) {
+      setHint(elements.rechargeFeedback, '请填写房间号。', 'error');
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setHint(elements.rechargeFeedback, '请填写有效的充值金额。', 'error');
+      return;
+    }
+    if (!password.trim()) {
+      setHint(elements.rechargeFeedback, '请填写校园卡支付密码。', 'error');
+      return;
+    }
+    setHint(elements.rechargeFeedback, '正在核对账户…');
+    withOperation(async () => {
+      const ticket = await invoke('ecard_prepare_energy_recharge', { room, amount, password });
+      pendingTicket = ticket.ticket;
+      elements.rechargeSummary.textContent = ticket.summary;
+      elements.rechargeConfirm.hidden = false;
+      setHint(
+        elements.rechargeFeedback,
+        `请在 ${ticket.expiresIn} 秒内确认，逾期需重新发起。`
+      );
+    }, { reportToMain: false }).catch((error) =>
+      setHint(elements.rechargeFeedback, readErrorMessage(error), 'error')
+    );
+  });
+
+  elements.rechargeConfirmNo.addEventListener('click', () => {
+    resetRechargeConfirm();
+    setHint(elements.rechargeFeedback, '已取消，未发生扣款。');
+  });
+
+  elements.rechargeConfirmYes.addEventListener('click', () => {
+    if (!pendingTicket) {
+      return;
+    }
+    const ticket = pendingTicket;
+    resetRechargeConfirm();
+    elements.rechargeConfirmYes.disabled = true;
+    setHint(elements.rechargeFeedback, '正在扣款…');
+    withOperation(async () => {
+      const result = await invoke('ecard_confirm_energy_recharge', { ticket });
+      setHint(
+        elements.rechargeFeedback,
+        `充值成功：房间 ${result.room} 已充入 ${result.amount} 元。`
+      );
+      elements.rechargePassword.value = '';
+      return invoke('ecard_energy', { room: result.room });
+    }, { reportToMain: false })
+      .then((data) => renderEnergyCard(data))
+      .catch((error) => setHint(elements.rechargeFeedback, readErrorMessage(error), 'error'))
+      .finally(() => {
+        elements.rechargeConfirmYes.disabled = false;
+      });
+  });
+
+  // ---- 在线校园码 ----
+  elements.paymentCode.addEventListener('click', () => {
+    setHint(elements.paymentCodeFeedback, '获取中…');
+    withOperation(() => invoke('ecard_payment_code'), { reportToMain: false })
+      .then((data) => {
+        setHint(elements.paymentCodeFeedback, '');
+        elements.paymentCodeBox.hidden = false;
+        elements.paymentCodeValue.textContent = data.code;
+        elements.paymentCodeMeta.textContent = `余额 ${data.balance} 元 · 建议 ${data.refreshSeconds} 秒后刷新`;
+      })
+      .catch((error) => setHint(elements.paymentCodeFeedback, readErrorMessage(error), 'error'));
+  });
+
+  // ---- 账单流水 ----
+  function renderTransactions(list) {
+    elements.txnList.innerHTML = '';
+    if (!list || list.length === 0) {
+      setHint(elements.txnFeedback, '该时间段没有流水。');
+      return;
+    }
+    setHint(elements.txnFeedback, `共 ${list.length} 条`);
+    for (const item of list) {
+      const li = document.createElement('li');
+      const head = document.createElement('div');
+      head.className = 'txn-head';
+      const merchant = document.createElement('span');
+      merchant.textContent = item.merchantName || '校园卡交易';
+      const amount = document.createElement('span');
+      amount.className = 'txn-amount';
+      amount.textContent = `${item.amount > 0 ? '+' : ''}${item.amount.toFixed(2)} 元`;
+      head.append(merchant, amount);
+      li.appendChild(head);
+      const meta = document.createElement('div');
+      meta.className = 'txn-meta';
+      const parts = [item.time, item.summary, item.isRefund ? '退款' : ''].filter(Boolean);
+      meta.textContent = parts.join(' · ');
+      li.appendChild(meta);
+      elements.txnList.appendChild(li);
+    }
+  }
+
+  elements.txnQuery.addEventListener('click', () => {
+    const startDate = elements.txnStart.value;
+    const endDate = elements.txnEnd.value;
+    if (!startDate || !endDate) {
+      setHint(elements.txnFeedback, '请选择起止日期。', 'error');
+      return;
+    }
+    setHint(elements.txnFeedback, '查询中…');
+    withOperation(() =>
+      invoke('ecard_transactions', {
+        startDate,
+        endDate,
+        kind: elements.txnKind.value || null,
+        page: 1,
+        pageSize: 30
+      }),
+      { reportToMain: false }
+    )
+      .then((list) => renderTransactions(list))
+      .catch((error) => setHint(elements.txnFeedback, readErrorMessage(error), 'error'));
+  });
+
+  // ---- 网页充值 ----
+  let selectedAmount = null;
+  let currentOrder = null;
+
+  elements.rechargeConfig.addEventListener('click', () => {
+    setHint(elements.rechargeConfigFeedback, '查询中…');
+    withOperation(() => invoke('ecard_recharge_config'), { reportToMain: false })
+      .then((config) => {
+        elements.rechargeAmounts.innerHTML = '';
+        selectedAmount = null;
+        if (!config.isBrowserPaymentEnabled) {
+          setHint(elements.rechargeConfigFeedback, '学校暂未开放网页充值。', 'error');
+          return;
+        }
+        setHint(elements.rechargeConfigFeedback, '选择面额');
+        for (const amount of config.amounts) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = `${amount} 元`;
+          btn.setAttribute('aria-pressed', 'false');
+          btn.addEventListener('click', () => {
+            selectedAmount = amount;
+            for (const sibling of elements.rechargeAmounts.children) {
+              sibling.setAttribute('aria-pressed', 'false');
+            }
+            btn.setAttribute('aria-pressed', 'true');
+          });
+          elements.rechargeAmounts.appendChild(btn);
+        }
+      })
+      .catch((error) => setHint(elements.rechargeConfigFeedback, readErrorMessage(error), 'error'));
+  });
+
+  elements.createOrder.addEventListener('click', () => {
+    if (!selectedAmount) {
+      setHint(elements.orderFeedback, '请先选择充值面额。', 'error');
+      return;
+    }
+    setHint(elements.orderFeedback, '创建订单中…');
+    withOperation(() => invoke('ecard_create_recharge_order', { amount: selectedAmount }), { reportToMain: false })
+      .then((order) => {
+        currentOrder = order;
+        setHint(elements.orderFeedback, '');
+        elements.orderBox.hidden = false;
+        elements.orderSummary.textContent = `订单 ${order.orderId}：${order.amount} 元，请在收银台完成支付（校园卡余额不会直接扣除）。`;
+        elements.channelList.innerHTML = '';
+      })
+      .catch((error) => setHint(elements.orderFeedback, readErrorMessage(error), 'error'));
+  });
+
+  elements.loadChannels.addEventListener('click', () => {
+    if (!currentOrder) {
+      return;
+    }
+    setHint(elements.orderFeedback, '获取支付渠道中…');
+    withOperation(() => invoke('ecard_payment_channels', { order: currentOrder }), { reportToMain: false })
+      .then((channels) => {
+        elements.channelList.innerHTML = '';
+        setHint(elements.orderFeedback, '选择支付渠道');
+        for (const channel of channels) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = channel.name;
+          btn.addEventListener('click', () => {
+            setHint(elements.orderFeedback, `正在发起 ${channel.name}…`);
+            withOperation(() =>
+              invoke('ecard_prepare_payment', { order: currentOrder, channel }),
+              { reportToMain: false }
+            )
+              .then((action) => {
+                if (action.kind === 'redirect') {
+                  setHint(elements.orderFeedback, `请打开支付链接：${action.url}`);
+                } else {
+                  const names = action.fields.map((f) => f.name).join(', ');
+                  setHint(
+                    elements.orderFeedback,
+                    `支付宝表单已生成（${names}），提交地址：${action.url}`
+                  );
+                }
+              })
+              .catch((error) =>
+                setHint(elements.orderFeedback, readErrorMessage(error), 'error')
+              );
+          });
+          elements.channelList.appendChild(btn);
+        }
+      })
+      .catch((error) => setHint(elements.orderFeedback, readErrorMessage(error), 'error'));
+  });
+
+  elements.openCheckout.addEventListener('click', () => {
+    if (!currentOrder) {
+      return;
+    }
+    setHint(elements.orderFeedback, `收银台地址：${currentOrder.checkoutUrl}`);
+  });
+
+  // ---- 教务（EAS） ----
+  const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  let easSemestersLoaded = false;
+
+  function weekdayName(value) {
+    const index = Number(value);
+    return WEEKDAY_NAMES[index - 1] || '周?';
+  }
+
+  function appendText(parent, tag, text, className) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) {
+      node.className = className;
+    }
+    parent.appendChild(node);
+    return node;
+  }
+
+  function unitsText(session) {
+    if (!session.startUnit || !session.endUnit) {
+      return '节次未知';
+    }
+    return `${session.startUnit}-${session.endUnit} 节`;
+  }
+
+  function clockText(session) {
+    if (!session.startTime || !session.endTime) {
+      return '';
+    }
+    return `${session.startTime}-${session.endTime}`;
+  }
+
+  function renderTimetable(sessions) {
+    elements.easTimetable.innerHTML = '';
+    if (!Array.isArray(sessions) || sessions.length === 0) {
+      appendText(elements.easTimetable, 'li', '没有符合条件的课程。', 'empty-row');
+      return;
+    }
+    let currentWeek = null;
+    for (const session of sessions) {
+      if (session.weekIndex !== currentWeek) {
+        currentWeek = session.weekIndex;
+        appendText(
+          elements.easTimetable,
+          'li',
+          currentWeek ? `第 ${currentWeek} 周` : '教学周未知',
+          'schedule-week'
+        );
+      }
+      const row = document.createElement('li');
+      row.className = 'schedule-row';
+      const head = document.createElement('div');
+      head.className = 'schedule-head';
+      appendText(head, 'strong', session.courseName);
+      appendText(
+        head,
+        'span',
+        `${weekdayName(session.weekday)} · ${unitsText(session)}${clockText(session) ? ' · ' + clockText(session) : ''}`,
+        'schedule-when'
+      );
+      row.appendChild(head);
+      const meta = [];
+      if (session.place) {
+        meta.push(session.place);
+      }
+      if (session.teacher) {
+        meta.push(session.teacher);
+      }
+      if (session.courseType) {
+        meta.push(session.courseType);
+      }
+      if (session.state && session.state !== '正常') {
+        meta.push(session.state);
+      }
+      if (meta.length > 0) {
+        appendText(row, 'p', meta.join(' · '), 'schedule-meta');
+      }
+      elements.easTimetable.appendChild(row);
+    }
+  }
+
+  function renderGrades(grades) {
+    elements.easGradeList.innerHTML = '';
+    if (!Array.isArray(grades) || grades.length === 0) {
+      appendText(elements.easGradeList, 'li', '没有符合条件的成绩。', 'empty-row');
+      return;
+    }
+    for (const grade of grades) {
+      const row = document.createElement('li');
+      row.className = 'grade-row';
+      const head = document.createElement('div');
+      head.className = 'grade-head';
+      appendText(head, 'strong', grade.courseName);
+      appendText(head, 'span', grade.score || '-', 'grade-score');
+      row.appendChild(head);
+      const meta = [];
+      if (grade.semester) {
+        meta.push(grade.semester);
+      }
+      if (typeof grade.credits === 'number') {
+        meta.push(`${grade.credits} 学分`);
+      }
+      if (typeof grade.gp === 'number') {
+        meta.push(`绩点 ${grade.gp.toFixed(2)}`);
+      }
+      if (grade.studyType) {
+        meta.push(grade.studyType);
+      }
+      if (meta.length > 0) {
+        appendText(row, 'p', meta.join(' · '), 'grade-meta');
+      }
+      elements.easGradeList.appendChild(row);
+    }
+  }
+
+  function renderExams(exams) {
+    elements.easExamList.innerHTML = '';
+    if (!Array.isArray(exams) || exams.length === 0) {
+      appendText(elements.easExamList, 'li', '没有待考安排。', 'empty-row');
+      return;
+    }
+    for (const exam of exams) {
+      const row = document.createElement('li');
+      row.className = 'exam-row';
+      const head = document.createElement('div');
+      head.className = 'exam-head';
+      appendText(head, 'strong', exam.courseName);
+      const when = exam.date
+        ? `${exam.date}${exam.startTime ? ' ' + exam.startTime : ''}${exam.endTime ? '-' + exam.endTime : ''}`
+        : '时间待定';
+      appendText(head, 'span', when, 'exam-when');
+      row.appendChild(head);
+      const meta = [];
+      if (exam.place) {
+        meta.push(exam.place);
+      }
+      if (exam.seatNumber) {
+        meta.push(`座位 ${exam.seatNumber}`);
+      }
+      if (exam.examType) {
+        meta.push(exam.examType);
+      }
+      if (meta.length > 0) {
+        appendText(row, 'p', meta.join(' · '), 'exam-meta');
+      }
+      elements.easExamList.appendChild(row);
+    }
+  }
+
+  async function loadEasSemesters() {
+    if (easSemestersLoaded) {
+      return;
+    }
+    try {
+      const semesters = await invoke('eas_semesters');
+      elements.easSemester.innerHTML = '';
+      const current = document.createElement('option');
+      current.value = '';
+      current.textContent = '当前学期';
+      elements.easSemester.appendChild(current);
+      for (const semester of semesters || []) {
+        const option = document.createElement('option');
+        option.value = String(semester.id);
+        option.textContent = semester.nameZh || semester.code || String(semester.id);
+        elements.easSemester.appendChild(option);
+      }
+      easSemestersLoaded = true;
+    } catch (error) {
+      setHint(elements.easFeedback, readErrorMessage(error), 'error');
+    }
+  }
+
+  elements.easLoadTimetable.addEventListener('click', () => {
+    const semester = elements.easSemester.value ? Number(elements.easSemester.value) : null;
+    const week = elements.easWeek.value ? Number(elements.easWeek.value) : null;
+    setHint(elements.easTimetableFeedback, '加载中…');
+    withOperation(
+      () => invoke('eas_timetable', { semester, week, experiments: false }),
+      { reportToMain: false }
+    )
+      .then((sessions) => {
+        renderTimetable(sessions);
+        setHint(
+          elements.easTimetableFeedback,
+          `${Array.isArray(sessions) ? sessions.length : 0} 条排课`,
+          'success'
+        );
+      })
+      .catch((error) => setHint(elements.easTimetableFeedback, readErrorMessage(error), 'error'));
+  });
+
+  elements.easLoadGrades.addEventListener('click', () => {
+    const keyword = elements.easGradeFilter.value.trim();
+    setHint(elements.easGradesFeedback, '查询中…');
+    withOperation(
+      () => invoke('eas_grades', { semester: keyword || null }),
+      { reportToMain: false }
+    )
+      .then((grades) => {
+        renderGrades(grades);
+        setHint(
+          elements.easGradesFeedback,
+          `${Array.isArray(grades) ? grades.length : 0} 门课程`,
+          'success'
+        );
+      })
+      .catch((error) => setHint(elements.easGradesFeedback, readErrorMessage(error), 'error'));
+  });
+
+  elements.easLoadExams.addEventListener('click', () => {
+    setHint(elements.easExamsFeedback, '查询中…');
+    withOperation(() => invoke('eas_exams'), { reportToMain: false })
+      .then((exams) => {
+        renderExams(exams);
+        setHint(
+          elements.easExamsFeedback,
+          `${Array.isArray(exams) ? exams.length : 0} 场待考`,
+          'success'
+        );
+      })
+      .catch((error) => setHint(elements.easExamsFeedback, readErrorMessage(error), 'error'));
   });
 
   initialize();

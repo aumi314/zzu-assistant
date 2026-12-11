@@ -84,6 +84,238 @@
       </form>
     </section>
 
+    <section class="tools-card" aria-labelledby="tools-title">
+      <div class="section-head">
+        <div>
+          <h2 id="tools-title">网络工具</h2>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab is-active" type="button" role="tab" data-tab="operator">运营商</button>
+        <button class="tab" type="button" role="tab" data-tab="devices">在线设备</button>
+        <button class="tab" type="button" role="tab" data-tab="advanced">高级</button>
+        <button class="tab" type="button" role="tab" data-tab="cas">统一认证</button>
+        <button class="tab" type="button" role="tab" data-tab="ecard">校园卡</button>
+        <button class="tab" type="button" role="tab" data-tab="eas">教务</button>
+      </div>
+
+      <div class="tab-panel" data-panel="operator">
+        <label class="field">
+          <span>运营商后缀</span>
+          <select id="operator-suffix">
+            <option value="">普通校园网</option>
+            <option value="@cmcc">中国移动 @cmcc</option>
+            <option value="@unicom">中国联通 @unicom</option>
+            <option value="@telecom">中国电信 @telecom</option>
+          </select>
+        </label>
+        <div class="inline-actions">
+          <button id="refresh-isps" class="secondary-button compact" type="button">识别当前运营商</button>
+          <span id="operator-feedback" class="inline-hint"></span>
+        </div>
+        <button id="save-operator" class="primary-button compact" type="button">保存运营商设置</button>
+      </div>
+
+      <div class="tab-panel" data-panel="devices" hidden>
+        <div class="inline-actions">
+          <button id="refresh-devices" class="secondary-button compact" type="button">查询在线设备</button>
+          <span id="devices-feedback" class="inline-hint"></span>
+        </div>
+        <ul id="device-list" class="device-list"></ul>
+        <button id="portal-logout" class="secondary-button compact danger" type="button">注销当前终端</button>
+      </div>
+
+      <div class="tab-panel" data-panel="advanced" hidden>
+        <label class="switch-row" for="use-xor">
+          <span class="switch-copy">
+            <strong>XOR 加密登录</strong>
+            <small>部分新版门户要求对密码字段做 XOR 编码</small>
+          </span>
+          <input id="use-xor" type="checkbox" class="sr-only">
+          <span class="switch" aria-hidden="true"><i></i></span>
+        </label>
+        <p class="privacy-note">运营商后缀与加密开关在下次重连时生效。</p>
+      </div>
+
+      <div class="tab-panel" data-panel="cas" hidden>
+        <div id="cas-profile" class="cas-profile" hidden></div>
+        <div class="inline-actions">
+          <button id="cas-login" class="primary-button compact" type="button">登录统一身份认证</button>
+          <button id="cas-logout" class="secondary-button compact danger" type="button" hidden>退出</button>
+        </div>
+        <div id="cas-mfa" class="cas-mfa" hidden>
+          <p class="inline-hint" id="cas-mfa-hint"></p>
+          <div class="inline-actions">
+            <button id="cas-send-sms" class="secondary-button compact" type="button">发送短信验证码</button>
+          </div>
+          <label class="field">
+            <span>短信验证码</span>
+            <input id="cas-sms-code" type="text" inputmode="numeric" placeholder="请输入验证码" autocomplete="one-time-code">
+          </label>
+          <button id="cas-verify-sms" class="primary-button compact" type="button">验证并登录</button>
+        </div>
+        <p id="cas-feedback" class="feedback"></p>
+      </div>
+
+      <div class="tab-panel" data-panel="ecard" hidden>
+        <div class="inline-actions">
+          <button id="ecard-balance" class="secondary-button compact" type="button">查询卡余额</button>
+          <span id="ecard-balance-value" class="inline-hint"></span>
+        </div>
+        <div class="inline-actions">
+          <button id="ecard-default-energy" class="secondary-button compact" type="button">查询宿舍电费</button>
+          <span id="ecard-energy-feedback" class="inline-hint"></span>
+        </div>
+        <div id="ecard-energy-card" class="energy-card" hidden></div>
+        <details class="location-browser">
+          <summary>手动选择宿舍房间</summary>
+          <div id="location-path" class="location-path">未选择</div>
+          <div class="location-actions">
+            <button id="location-back" class="secondary-button compact" type="button" disabled>返回上一级</button>
+            <button id="location-query" class="secondary-button compact" type="button">查询该房间电费</button>
+          </div>
+          <ul id="location-list" class="location-list"></ul>
+        </details>
+
+        <details class="location-browser">
+          <summary>电费充值（从校园卡余额扣款）</summary>
+          <div class="recharge-grid">
+            <label class="field">
+              <span>房间号</span>
+              <input id="recharge-room" type="text" placeholder="如 1-2--3-301" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>充值金额（元）</span>
+              <input id="recharge-amount" type="number" min="0.01" max="1000" step="0.01" placeholder="如 20">
+            </label>
+            <label class="field">
+              <span>校园卡支付密码</span>
+              <input id="recharge-password" type="password" placeholder="6 位数字" autocomplete="off">
+            </label>
+          </div>
+          <div class="inline-actions">
+            <button id="recharge-energy" class="primary-button compact danger" type="button">发起电费充值</button>
+            <span id="recharge-feedback" class="inline-hint"></span>
+          </div>
+          <div id="recharge-confirm" class="confirm-box" hidden>
+            <p id="recharge-summary"></p>
+            <div class="inline-actions">
+              <button id="recharge-confirm-yes" class="primary-button compact danger" type="button">确认扣款</button>
+              <button id="recharge-confirm-no" class="secondary-button compact" type="button">取消</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="location-browser">
+          <summary>在线校园码（动态付款码）</summary>
+          <div class="inline-actions">
+            <button id="payment-code" class="secondary-button compact" type="button">获取付款码</button>
+            <span id="payment-code-feedback" class="inline-hint"></span>
+          </div>
+          <div id="payment-code-box" class="payment-code-box" hidden>
+            <p class="payment-code-value" id="payment-code-value"></p>
+            <p class="inline-hint" id="payment-code-meta"></p>
+          </div>
+        </details>
+
+        <details class="location-browser">
+          <summary>账单流水</summary>
+          <div class="recharge-grid">
+            <label class="field">
+              <span>起始日期</span>
+              <input id="txn-start" type="date">
+            </label>
+            <label class="field">
+              <span>截止日期</span>
+              <input id="txn-end" type="date">
+            </label>
+            <label class="field">
+              <span>类别</span>
+              <select id="txn-kind">
+                <option value="">全部</option>
+                <option value="consumption">消费</option>
+                <option value="recharge">充值</option>
+                <option value="subsidy">补助</option>
+              </select>
+            </label>
+          </div>
+          <div class="inline-actions">
+            <button id="txn-query" class="secondary-button compact" type="button">查询账单</button>
+            <span id="txn-feedback" class="inline-hint"></span>
+          </div>
+          <ul id="txn-list" class="txn-list"></ul>
+        </details>
+
+        <details class="location-browser">
+          <summary>网页充值（学校收银台，微信/支付宝）</summary>
+          <div class="inline-actions">
+            <button id="recharge-config" class="secondary-button compact" type="button">查询可选面额</button>
+            <span id="recharge-config-feedback" class="inline-hint"></span>
+          </div>
+          <div id="recharge-amounts" class="amount-chips"></div>
+          <div class="inline-actions">
+            <button id="create-order" class="primary-button compact" type="button">创建充值订单</button>
+            <span id="order-feedback" class="inline-hint"></span>
+          </div>
+          <div id="order-box" class="confirm-box" hidden>
+            <p id="order-summary"></p>
+            <div class="inline-actions">
+              <button id="load-channels" class="secondary-button compact" type="button">获取支付渠道</button>
+              <button id="open-checkout" class="secondary-button compact" type="button">打开收银台</button>
+            </div>
+            <div id="channel-list" class="amount-chips"></div>
+          </div>
+        </details>
+
+        <p id="ecard-feedback" class="feedback"></p>
+      </div>
+
+      <div class="tab-panel" data-panel="eas" hidden>
+        <div class="inline-actions">
+          <label class="field inline-field">
+            <span>学期</span>
+            <select id="eas-semester">
+              <option value="">当前学期</option>
+            </select>
+          </label>
+          <button id="eas-load-timetable" class="secondary-button compact" type="button">加载课表</button>
+        </div>
+        <div class="inline-actions">
+          <label class="field inline-field">
+            <span>教学周</span>
+            <input id="eas-week" type="number" min="1" max="30" step="1" placeholder="全部">
+          </label>
+          <span id="eas-timetable-feedback" class="inline-hint"></span>
+        </div>
+        <ul id="eas-timetable" class="schedule-list"></ul>
+
+        <details class="location-browser">
+          <summary>成绩</summary>
+          <div class="inline-actions">
+            <label class="field inline-field">
+              <span>学期关键词</span>
+              <input id="eas-grade-filter" type="text" placeholder="如 2025-2026" autocomplete="off">
+            </label>
+            <button id="eas-load-grades" class="secondary-button compact" type="button">查询成绩</button>
+            <span id="eas-grades-feedback" class="inline-hint"></span>
+          </div>
+          <ul id="eas-grade-list" class="grade-list"></ul>
+        </details>
+
+        <details class="location-browser">
+          <summary>待考安排</summary>
+          <div class="inline-actions">
+            <button id="eas-load-exams" class="secondary-button compact" type="button">查询考试</button>
+            <span id="eas-exams-feedback" class="inline-hint"></span>
+          </div>
+          <ul id="eas-exam-list" class="exam-list"></ul>
+        </details>
+
+        <p id="eas-feedback" class="feedback"></p>
+      </div>
+    </section>
+
     <p class="privacy-note">账号密码保存在本机系统凭据库。</p>
   </main>
 </body>

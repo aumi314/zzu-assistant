@@ -1,0 +1,24 @@
+[package]
+name = "zzu-cas"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+pem = "3"
+rand = "0.8"
+rand_core = "0.10"
+getrandom = "0.3"
+hex = "0.4"
+sm2 = { version = "0.14", default-features = false, features = ["pke", "alloc", "getrandom"] }
+sm4 = "0.6"
+ecb = { version = "0.2", features = ["alloc"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "gzip", "charset", "json"] }
+rsa = { version = "0.9", features = ["sha2"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+tokio.workspace = true
+zeroize.workspace = true

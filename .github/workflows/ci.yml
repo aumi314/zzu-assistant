@@ -77,7 +77,7 @@ jobs:
 
       - name: Run crate tests
         shell: bash
-        run: cargo test --locked --target ${{ matrix.target }} -p zzu-campus -p zzu-campus-cli
+        run: cargo test --locked --target ${{ matrix.target }} -p zzu-campus -p zzu-campus-cli -p zzu-cas
 
   build-desktop:
     name: Build desktop (${{ matrix.target }})
