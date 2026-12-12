@@ -667,10 +667,13 @@ async fn cas_login(
     use zzu_cas::CasError;
 
     let device_id = device.unwrap_or_else(|| format!("zzu-assistant({})", hostname_id()));
-    if !io::stdin().is_terminal() {
-        return Err("输入统一身份认证密码时请使用交互终端。".into());
-    }
-    let password = rpassword::prompt_password("统一身份认证密码：")?;
+    let password = match std::env::var("ZZU_CAS_PASSWORD") {
+        Ok(value) if !value.is_empty() => value,
+        _ if io::stdin().is_terminal() => rpassword::prompt_password("统一身份认证密码：")?,
+        _ => {
+            return Err("非交互环境请通过环境变量 ZZU_CAS_PASSWORD 提供统一身份认证密码。".into());
+        }
+    };
     let client = zzu_cas::CasClient::new(account, password, device_id)?;
     let mut mfa_phone = None;
     match client.login().await {

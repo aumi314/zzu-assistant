@@ -27,6 +27,12 @@ const MAIL_FOLDER_URL: &str = "https://mail.v.zzu.edu.cn/coremail/XT/jsp/mail.js
 const MAIL_JSON_URL: &str = "https://mail.v.zzu.edu.cn/coremail/s/json";
 /// 收件箱文件夹编号。
 const INBOX_FOLDER_ID: i64 = 1;
+
+/// 邮件服务器只发送叶子证书，链上缺少 DigiCert 中间证书。
+///
+/// 该中间证书由 AIA（`http://cacerts.digicert.cn/DigiCertBasicOVG2TLSCNRSA4096SHA2562022CA1.crt`）
+/// 提供，有效期至 2032-12-14，作为额外根证书装入邮件客户端。
+const MAIL_CA_ISSUER_PEM: &str = include_str!("certs/digicert-basic-ov-g2-cn.pem");
 /// 邮箱会话经验有效期（秒）。
 const SESSION_MAX_AGE_SECS: i64 = 20 * 60;
 /// 换取会话的最大尝试次数。
@@ -112,12 +118,16 @@ impl MailClient {
     ///
     /// HTTP 客户端初始化失败时返回 [`CasError::Transport`]。
     pub fn new(cas: CasClient) -> Result<Self, CasError> {
+        let issuer = reqwest::Certificate::from_pem(MAIL_CA_ISSUER_PEM.as_bytes())
+            .map_err(|error| CasError::Crypto(format!("邮件中间证书解析失败：{error}")))?;
         let api = Client::builder()
+            .add_root_certificate(issuer.clone())
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(20))
             .build()
             .map_err(|error| CasError::Transport(error.to_string()))?;
         let entry = Client::builder()
+            .add_root_certificate(issuer)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(4))
             .timeout(LOGIN_TIMEOUT)

@@ -75,6 +75,10 @@ zzu-campus sso list                                        # 可跳转的系统
 zzu-campus sso url library --account 2021000101            # 生成图书馆免登录地址
 ```
 
+统一身份认证密码默认在终端交互输入；受信任的本机自动化可用环境变量 `ZZU_CAS_PASSWORD` 传入（不落盘、不写日志）。
+
+校方邮件服务器只下发叶子证书，仓库内置 DigiCert 中间证书补齐信任链，无需额外配置。
+
 ### 给 AI Agent 用：`--json`
 
 任何命令加 `--json` 都会输出单行结构化 JSON，便于模型解析与编排：

@@ -50,7 +50,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `ac send-sms --account <账号>`：只输出脱敏安全手机号并发送短信验证码，供分步 MFA 流程使用。
 - `ac info --account <账号>`：登录后查询个人信息（`--json` 输出 `uid/name/identityTypeName/organizationName` 等）。
 
-**令牌策略**：客户端不后台保活、不用缓存密码隐式重登（避免挤掉手机端 App 的登录态）；重登须显式触发。密码只在交互终端输入，`--json` 永不回传密码。
+**令牌策略**：客户端不后台保活、不用缓存密码隐式重登（避免挤掉手机端 App 的登录态）；重登须显式触发。密码默认在交互终端输入；受信任的本机自动化可用环境变量 `ZZU_CAS_PASSWORD` 传入，程序不落盘、不写日志，`--json` 永不回传密码。
 
 ## 校园卡与电控（`card`）
 
@@ -84,6 +84,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `eas classrooms [--date YYYY-MM-DD] [--campus N] [--buildings 1,2] [--room-types 3] [--floors 2,3] [--min-seats N] [--max-seats N] [--free] [--all] [--page N] [--size N]`：空教室查询，日期缺省为东八区今天。`--free` 只保留当天整天空闲的教室；`--all` 抓取全部页（4 路并发，最多 40 页），适合一次给出候选清单。返回 `items[{id,name,campus,buildingId,occupations[{activityName,startTime,endTime}]}]` 与 `totalItems/totalPages`。
 - `eas plan [--code 01]`：培养方案完成情况，按培养类别展开模块树与课程，返回 `cultivateCode/cultivateName/requiredCredits/passedCredits/takingCredits/progressPercent/modules[]`。
 - `eas transcript --format text|json|html|csv [--output PATH]`：html/csv 走本地渲染，输出自包含页面或 RFC 4180 表格；`--output` 缺省或 `-` 打印到标准输出。
+- **TLS**：`mail.v.zzu.edu.cn` 只返回叶子证书，链上缺 DigiCert 中间证书；`MailClient` 已内置 `certs/digicert-basic-ov-g2-cn.pem`（有效期至 2032-12-14）作为额外根，无需调用方处理。
 - `mail send`：先用 `--dry-run` 打印摘要（收件人/主题/字数/正文类型），确认无误再带 `--yes` 真实投递；非交互环境没有 `--yes` 会直接报错。这是不可撤销的对外动作，务必先预览。返回 `{messageId}`（可能为空）。
 - `eas transcript`：完整成绩单，按学期归并（最新在前），返回 `gpa/rank{rank,total}/earnedCredits/semesters[{id,code,name,startDate,credits,gpa,courses[{courseCode,courseName,credits,score,gradePoint,passed,retake,state}]}]`。未完成评教的课程 `score/gradePoint/passed` 为空，不要当成挂科。
 - `eas ics`：把课表导出成 iCalendar 文本，多周同一时段合并为一条 `RRULE` 事件，停课周进 `EXDATE`；`-o` 写文件，缺省打印到标准输出。桌面端「导出日历」按钮写到系统下载目录。
@@ -110,7 +111,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - **退出码**：`0` = 在线 / 操作成功；`2` = 需要认证（非在线）；`1` = 探测或参数失败。据此分支，不必解析文本。
 - **`status` 命令的 `status` 字段**：`online` / `login_required` / `other_portal` / `unavailable`。
 - **账号可带运营商后缀**：如 `2021000101@cmcc`，登录时原样透传。
-- **永不回传密码**：`--json` 输出不含任何凭据；`login` 必须在交互终端里输入账号密码，不要尝试在非 TTY 环境代填。
+- **永不回传密码**：`--json` 输出不含任何凭据；`login` 默认交互输入，非 TTY 自动化由调用方用 `ZZU_CAS_PASSWORD` 提供，助手不得把它写进脚本、日志或提交。
 
 ## 典型调用
 
@@ -132,7 +133,7 @@ zzu-campus isps --json
 ## 引导用户的规则
 
 1. **先 status 再动作**：在 `login` / `logout` 之前先 `status --json` 确认确实是 `login_required`，避免无谓操作。
-2. **login 需要用户在场**：`login` 会交互提示输入账号和密码；提醒用户在终端里亲自输入。不要在自动化链路里尝试传密码。
+2. **login 默认需要用户在场**：`login` 会交互提示输入账号和密码；受信任的本机自动化可改用 `ZZU_CAS_PASSWORD`，但不得回显或转存该值。
 3. **logout 有副作用**：注销会把当前终端踢下线，先向用户确认意图。
 4. **被拒冷却**：后台 `watch` 模式在门户拒绝登录后会冷却一小时；手动 `login` 不受此限，可立即重试。
 5. **多网卡**：Linux / macOS 若探测到错误出口，用 `--interface <网卡名>` 指定真正连接校园网的接口。
