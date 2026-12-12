@@ -419,6 +419,19 @@ fn envelope(value: Value) -> Result<Value, CasError> {
             .unwrap_or("教务接口返回失败");
         return Err(remote_error(message));
     }
+    if let Some(status) = value.get("result").and_then(Value::as_i64)
+        && let Some(data) = value.get("data")
+    {
+        if status != 0 {
+            let message = value
+                .get("message")
+                .or_else(|| value.get("msg"))
+                .and_then(Value::as_str)
+                .unwrap_or("教务接口返回非零状态");
+            return Err(remote_error(message));
+        }
+        return Ok(data.clone());
+    }
     match value.get("result") {
         Some(result) => Ok(result.clone()),
         None => Err(CasError::Decode("教务响应缺少 result 字段".into())),
@@ -636,6 +649,15 @@ mod tests {
         assert_eq!(value, json!([1, 2, 3]));
         let value = envelope(json!({ "success": true, "result": { "id": 7 } })).unwrap();
         assert_eq!(value["id"], 7);
+    }
+
+    #[test]
+    fn envelope_extracts_numeric_result_with_data() {
+        let value = envelope(json!({ "result": 0, "message": null, "data": [1, 2] })).unwrap();
+        assert_eq!(value, json!([1, 2]));
+        let error =
+            envelope(json!({ "result": 1, "message": "参数不合法", "data": null })).unwrap_err();
+        assert!(matches!(error, CasError::Remote(message) if message.contains("参数不合法")));
     }
 
     #[test]

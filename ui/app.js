@@ -125,6 +125,7 @@
     mailLoad: document.getElementById('mail-load'),
     mailFeedback: document.getElementById('mail-feedback'),
     mailList: document.getElementById('mail-list'),
+    mailDetail: document.getElementById('mail-detail'),
     serviceList: document.getElementById('service-list'),
     serviceFeedback: document.getElementById('service-feedback'),
     easAppList: document.getElementById('eas-app-list'),
@@ -1448,8 +1449,84 @@
         [message.from, message.summary].filter(Boolean).join(' · '),
         'txn-meta'
       );
+      const actions = document.createElement('div');
+      actions.className = 'inline-actions';
+      const read = document.createElement('button');
+      read.type = 'button';
+      read.className = 'secondary-button compact';
+      read.textContent = '读取正文';
+      read.addEventListener('click', () => showMailDetail(message.id));
+      actions.appendChild(read);
+      row.appendChild(actions);
       elements.mailList.appendChild(row);
     }
+  }
+
+  function showMailDetail(id) {
+    elements.mailDetail.hidden = false;
+    elements.mailDetail.innerHTML = '';
+    appendText(elements.mailDetail, 'p', '正在读取…', 'inline-hint');
+    withOperation(() => invoke('mail_detail', { folder: 1, id }), { reportToMain: false })
+      .then((detail) => {
+        elements.mailDetail.innerHTML = '';
+        appendText(elements.mailDetail, 'h4', detail.subject || '(无主题)');
+        appendText(
+          elements.mailDetail,
+          'p',
+          `发件人：${(detail.from || []).join('，') || '—'}　时间：${detail.sentTime || '—'}`,
+          'txn-meta'
+        );
+        if (detail.attachments && detail.attachments.length > 0) {
+          const list = document.createElement('ul');
+          list.className = 'mail-attachment-list';
+          for (const attachment of detail.attachments) {
+            const item = document.createElement('li');
+            appendText(
+              item,
+              'span',
+              `${attachment.filename}（${attachment.contentType}，约 ${Math.round(
+                attachment.estimateSize / 1024
+              )} KB）`
+            );
+            const save = document.createElement('button');
+            save.type = 'button';
+            save.className = 'secondary-button compact';
+            save.textContent = '下载';
+            save.addEventListener('click', () => downloadMailAttachment(id, attachment.id, save));
+            item.appendChild(save);
+            list.appendChild(item);
+          }
+          elements.mailDetail.appendChild(list);
+        } else {
+          appendText(elements.mailDetail, 'p', '无附件', 'txn-meta');
+        }
+        const body = (detail.text && detail.text.trim()) || detail.html || '（正文为空）';
+        const pre = document.createElement('pre');
+        pre.className = 'mail-body-preview';
+        pre.textContent = body;
+        elements.mailDetail.appendChild(pre);
+      })
+      .catch((error) => {
+        elements.mailDetail.innerHTML = '';
+        appendText(elements.mailDetail, 'p', readErrorMessage(error), 'inline-hint error');
+      });
+  }
+
+  function downloadMailAttachment(id, attachmentId, button) {
+    button.disabled = true;
+    button.textContent = '下载中…';
+    withOperation(() => invoke('mail_download', { folder: 1, id, attachment: attachmentId }), {
+      reportToMain: false
+    })
+      .then((result) => {
+        button.textContent = '已保存';
+        setHint(elements.mailFeedback, `已保存到 ${result.path}`, 'success');
+      })
+      .catch((error) => {
+        button.disabled = false;
+        button.textContent = '下载';
+        setHint(elements.mailFeedback, readErrorMessage(error), 'error');
+      });
   }
 
   elements.mailUnread.addEventListener('click', refreshMailUnread);

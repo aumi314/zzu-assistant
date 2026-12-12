@@ -1179,6 +1179,74 @@ async fn mail_webmail_url(app: AppHandle) -> Result<String, String> {
     client.webmail_url().await.map_err(|e| e.to_string())
 }
 
+/// 读取单封邮件正文与附件列表。
+#[tauri::command]
+async fn mail_detail(
+    app: AppHandle,
+    folder: Option<i64>,
+    id: String,
+) -> Result<zzu_cas::MailDetail, String> {
+    let client = ensure_mail(&app).await?;
+    client
+        .message(folder.unwrap_or(1), &id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 附件下载结果。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadedAttachment {
+    path: String,
+    filename: String,
+    content_type: String,
+    bytes: usize,
+}
+
+/// 下载附件到系统下载目录。
+#[tauri::command]
+async fn mail_download(
+    app: AppHandle,
+    folder: Option<i64>,
+    id: String,
+    attachment: i64,
+) -> Result<DownloadedAttachment, String> {
+    let client = ensure_mail(&app).await?;
+    let (meta, bytes) = client
+        .attachment(folder.unwrap_or(1), &id, attachment)
+        .await
+        .map_err(|e| e.to_string())?;
+    let directory = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().app_data_dir())
+        .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let safe_name: String = meta
+        .filename
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || "/\\:*?\"<>|".contains(ch) {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    let path = directory.join(if safe_name.trim().is_empty() {
+        format!("attachment-{attachment}")
+    } else {
+        safe_name
+    });
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    Ok(DownloadedAttachment {
+        path: path.display().to_string(),
+        filename: meta.filename,
+        content_type: meta.content_type,
+        bytes: bytes.len(),
+    })
+}
+
 /// 发送邮件（真实投递，界面须先让用户确认）。
 #[tauri::command]
 async fn mail_send(
@@ -1375,6 +1443,8 @@ pub fn run() {
             mail_messages,
             mail_webmail_url,
             mail_send,
+            mail_detail,
+            mail_download,
             service_list,
             service_link,
             eas_app_list,

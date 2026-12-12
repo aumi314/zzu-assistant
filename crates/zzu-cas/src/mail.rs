@@ -359,6 +359,150 @@ impl MailClient {
             .map_err(|error| CasError::Transport(error.to_string()))?;
         parse_send(&text)
     }
+
+    /// 读取单封邮件的正文与附件列表。
+    ///
+    /// # Errors
+    ///
+    /// 未登录、令牌失效、网络失败或邮件不存在时返回错误。
+    pub async fn message(&self, folder_id: i64, message_id: &str) -> Result<MailDetail, CasError> {
+        let message_id = normalize_message_id(message_id);
+        let session = self.session().await?;
+        match self
+            .fetch_detail(&session.sid, folder_id, &message_id)
+            .await
+        {
+            Ok(Outcome::Value(detail)) => Ok(detail),
+            Ok(Outcome::Expired(_)) => {
+                let refreshed = self.refresh(&session.sid).await?;
+                match self
+                    .fetch_detail(&refreshed.sid, folder_id, &message_id)
+                    .await?
+                {
+                    Outcome::Value(detail) => Ok(detail),
+                    Outcome::Expired(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 下载一封邮件的原始报文（RFC 822 字节流）。
+    ///
+    /// 附件按 [`MailAttachment::content_offset`] 在该字节流中切片后再解码。
+    ///
+    /// # Errors
+    ///
+    /// 未登录、令牌失效或网络失败时返回错误。
+    pub async fn raw_message(&self, folder_id: i64, message_id: &str) -> Result<Vec<u8>, CasError> {
+        let message_id = normalize_message_id(message_id);
+        let session = self.session().await?;
+        match self.fetch_raw(&session.sid, folder_id, &message_id).await {
+            Ok(Outcome::Value(bytes)) => Ok(bytes),
+            Ok(Outcome::Expired(_)) => {
+                let refreshed = self.refresh(&session.sid).await?;
+                match self
+                    .fetch_raw(&refreshed.sid, folder_id, &message_id)
+                    .await?
+                {
+                    Outcome::Value(bytes) => Ok(bytes),
+                    Outcome::Expired(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// 下载指定附件，返回元信息与解码后的字节。
+    ///
+    /// # Errors
+    ///
+    /// 附件不存在、偏移越界或解码失败时返回 [`CasError::Decode`]；其余同
+    /// [`Self::raw_message`]。
+    pub async fn attachment(
+        &self,
+        folder_id: i64,
+        message_id: &str,
+        attachment_id: i64,
+    ) -> Result<(MailAttachment, Vec<u8>), CasError> {
+        let detail = self.message(folder_id, message_id).await?;
+        let target = detail
+            .attachments
+            .into_iter()
+            .find(|item| item.id == attachment_id)
+            .ok_or_else(|| {
+                CasError::InvalidInput(format!("邮件不含编号为 {attachment_id} 的附件"))
+            })?;
+        let raw = self.raw_message(folder_id, message_id).await?;
+        let start = usize::try_from(target.content_offset)
+            .map_err(|_| CasError::Decode("附件偏移超出范围".into()))?;
+        let length = usize::try_from(target.content_length)
+            .map_err(|_| CasError::Decode("附件长度超出范围".into()))?;
+        let end = start
+            .checked_add(length)
+            .filter(|end| *end <= raw.len())
+            .ok_or_else(|| CasError::Decode("附件偏移越界，原始报文不完整".into()))?;
+        let slice = raw
+            .get(start..end)
+            .ok_or_else(|| CasError::Decode("附件切片失败".into()))?;
+        let bytes = decode_attachment(slice, &target.encoding)?;
+        Ok((target, bytes))
+    }
+
+    async fn fetch_detail(
+        &self,
+        sid: &str,
+        folder_id: i64,
+        message_id: &str,
+    ) -> Result<Outcome<MailDetail>, CasError> {
+        let body = json!({ "fid": folder_id, "id": message_id, "mode": "html", "part": "0" });
+        let response = self
+            .api
+            .post(MAIL_JSON_URL)
+            .query(&[("func", "mbox:readMessage"), ("sid", sid)])
+            .header("Accept", "text/x-json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| CasError::Transport(error.to_string()))?;
+        let text = response
+            .text()
+            .await
+            .map_err(|error| CasError::Transport(error.to_string()))?;
+        parse_detail(&text, message_id)
+    }
+
+    async fn fetch_raw(
+        &self,
+        sid: &str,
+        folder_id: i64,
+        message_id: &str,
+    ) -> Result<Outcome<Vec<u8>>, CasError> {
+        let body = json!({ "fid": folder_id, "id": message_id, "mode": "download" });
+        let response = self
+            .api
+            .post(MAIL_JSON_URL)
+            .query(&[("func", "mbox:getMessageData"), ("sid", sid)])
+            .header("Accept", "text/x-json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| CasError::Transport(error.to_string()))?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| CasError::Transport(error.to_string()))?;
+        if looks_like_json(&bytes) {
+            let text = String::from_utf8_lossy(&bytes).to_string();
+            if let Err(error) = envelope(&text) {
+                if is_expired(&error) {
+                    return Ok(Outcome::Expired(error));
+                }
+                return Err(error);
+            }
+        }
+        Ok(Outcome::Value(bytes.to_vec()))
+    }
 }
 
 /// 主题字符上限。
@@ -510,6 +654,50 @@ fn parse_send(text: &str) -> Result<Outcome<MailSendReceipt>, CasError> {
         .filter(|id| !id.is_empty())
         .map(str::to_owned);
     Ok(Outcome::Value(MailSendReceipt { message_id }))
+}
+
+/// 邮件附件元信息。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailAttachment {
+    /// 附件在邮件内的编号（下载时使用）。
+    pub id: i64,
+    /// 文件名。
+    pub filename: String,
+    /// MIME 类型。
+    pub content_type: String,
+    /// 传输长度（含编码开销）。
+    pub content_length: u64,
+    /// 解码后的近似大小。
+    pub estimate_size: u64,
+    /// 附件在原始报文中的字节偏移。
+    pub content_offset: u64,
+    /// 传输编码，`base64` 或空。
+    pub encoding: String,
+}
+
+/// 邮件正文与附件。
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailDetail {
+    /// 邮件编号。
+    pub id: String,
+    /// 主题。
+    pub subject: String,
+    /// 发件人。
+    pub from: Vec<String>,
+    /// 收件人。
+    pub to: Vec<String>,
+    /// 抄送。
+    pub cc: Vec<String>,
+    /// 发送时间。
+    pub sent_time: Option<String>,
+    /// 纯文本正文。
+    pub text: Option<String>,
+    /// HTML 正文。
+    pub html: Option<String>,
+    /// 附件列表。
+    pub attachments: Vec<MailAttachment>,
 }
 
 enum Outcome<T> {
@@ -697,6 +885,108 @@ fn parse_message(raw: &Value) -> Option<MailMessage> {
     })
 }
 
+/// 补全邮件编号里的文件夹前缀（Coremail 形如 `1:xxxx`）。
+fn normalize_message_id(message_id: &str) -> String {
+    message_id.trim().to_string()
+}
+
+fn looks_like_json(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .find(|byte| !byte.is_ascii_whitespace())
+        .is_some_and(|byte| *byte == b'{')
+}
+
+fn decode_attachment(slice: &[u8], encoding: &str) -> Result<Vec<u8>, CasError> {
+    if encoding.eq_ignore_ascii_case("base64") {
+        let compact: Vec<u8> = slice
+            .iter()
+            .copied()
+            .filter(|byte| !byte.is_ascii_whitespace())
+            .collect();
+        use base64::Engine as _;
+        return base64::engine::general_purpose::STANDARD
+            .decode(compact)
+            .map_err(|error| CasError::Decode(format!("附件 base64 解码失败：{error}")));
+    }
+    Ok(slice.to_vec())
+}
+
+fn parse_detail(text: &str, message_id: &str) -> Result<Outcome<MailDetail>, CasError> {
+    let value = match envelope(text) {
+        Ok(value) => value,
+        Err(error) => {
+            if is_expired(&error) {
+                return Ok(Outcome::Expired(error));
+            }
+            return Err(error);
+        }
+    };
+    let var = value.get("var").cloned().unwrap_or(Value::Null);
+    let attachments = var
+        .get("attachments")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(parse_attachment).collect())
+        .unwrap_or_default();
+    Ok(Outcome::Value(MailDetail {
+        id: message_id.to_string(),
+        subject: text_field(&var, "subject"),
+        from: string_list(var.get("from")),
+        to: string_list(var.get("to")),
+        cc: string_list(var.get("cc")),
+        sent_time: text_field_opt(&var, "sentDate"),
+        text: text_field_opt(&var, "text"),
+        html: text_field_opt(&var, "html"),
+        attachments,
+    }))
+}
+
+fn parse_attachment(raw: &Value) -> Option<MailAttachment> {
+    let id = raw.get("id").and_then(Value::as_i64)?;
+    Some(MailAttachment {
+        id,
+        filename: text_field(raw, "filename"),
+        content_type: text_field(raw, "contentType"),
+        content_length: raw
+            .get("contentLength")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        estimate_size: raw
+            .get("estimateSize")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        content_offset: raw
+            .get("contentOffset")
+            .and_then(Value::as_u64)
+            .unwrap_or_default(),
+        encoding: text_field(raw, "encoding"),
+    })
+}
+
+fn string_list(value: Option<&Value>) -> Vec<String> {
+    value
+        .map(|value| match value {
+            Value::Array(list) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect(),
+            Value::String(text) => text
+                .split(',')
+                .map(|item| item.trim().to_string())
+                .filter(|item| !item.is_empty())
+                .collect(),
+            _ => Vec::new(),
+        })
+        .unwrap_or_default()
+}
+
+fn text_field_opt(raw: &Value, key: &str) -> Option<String> {
+    let text = text_field(raw, key);
+    if text.is_empty() { None } else { Some(text) }
+}
+
 fn text_field(raw: &Value, key: &str) -> String {
     raw.get(key)
         .and_then(Value::as_str)
@@ -774,6 +1064,44 @@ mod tests {
         let body = r#"{"code":"FA_INVALID_PARAMETER","message":"bad param"}"#;
         assert!(matches!(parse_unread(body), Err(CasError::Remote(_))));
         assert!(matches!(parse_unread("not json"), Err(CasError::Decode(_))));
+    }
+
+    #[test]
+    fn parse_detail_reads_body_and_attachments() {
+        let raw = r#"{"code":"S_OK","var":{"subject":"实习材料","from":["a@b.c"],"to":["x@y.z"],"sentDate":"2026-09-01 10:00:00","text":"正文","html":"<p>正文</p>","attachments":[{"id":2,"filename":"a.jpg","contentType":"image/jpeg","contentLength":100,"estimateSize":60,"contentOffset":2059,"encoding":"base64"}],"inlineAttachments":[]}}"#;
+        let detail = match parse_detail(raw, "1:abc").unwrap() {
+            Outcome::Value(detail) => detail,
+            Outcome::Expired(error) => panic!("不应过期：{error}"),
+        };
+        assert_eq!(detail.subject, "实习材料");
+        assert_eq!(detail.text.as_deref(), Some("正文"));
+        assert_eq!(detail.attachments.len(), 1);
+        assert_eq!(detail.attachments[0].filename, "a.jpg");
+        assert_eq!(detail.attachments[0].content_offset, 2059);
+        assert_eq!(detail.attachments[0].estimate_size, 60);
+    }
+
+    #[test]
+    fn decode_attachment_handles_base64_with_newlines() {
+        use base64::Engine as _;
+        let payload = b"hello attachment";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(payload);
+        let with_newline = format!("{}\r\n{}", &encoded[..8], &encoded[8..]);
+        assert_eq!(
+            decode_attachment(with_newline.as_bytes(), "base64").unwrap(),
+            payload
+        );
+        assert_eq!(decode_attachment(b"plain", "").unwrap(), b"plain");
+    }
+
+    #[test]
+    fn parse_detail_marks_expired_session() {
+        let raw = r#"{"code":"FA_INVALID_SESSION"}"#;
+        let error = match parse_detail(raw, "1:abc") {
+            Ok(Outcome::Expired(error)) => error,
+            _ => panic!("应识别为会话过期"),
+        };
+        assert_eq!(error.kind(), "token_expired");
     }
 
     #[test]

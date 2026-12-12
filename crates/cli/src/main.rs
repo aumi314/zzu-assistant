@@ -319,6 +319,42 @@ enum MailCommand {
         #[arg(long)]
         device: Option<String>,
     },
+    #[command(about = "读取单封邮件的正文与附件列表")]
+    Read {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "邮件编号（列表里的 id）")]
+        id: String,
+        #[arg(long, default_value_t = 1, help = "所在文件夹编号，收件箱为 1")]
+        folder: i64,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "把正文写入文件；HTML 优先，缺省纯文本"
+        )]
+        out: Option<PathBuf>,
+    },
+    #[command(about = "下载邮件附件")]
+    Download {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "邮件编号")]
+        id: String,
+        #[arg(long, default_value_t = 1, help = "所在文件夹编号")]
+        folder: i64,
+        #[arg(long, help = "附件编号（读取邮件时可看到）")]
+        attachment: i64,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "保存路径；缺省用附件原名写入当前目录"
+        )]
+        out: Option<PathBuf>,
+    },
     #[command(about = "发送邮件（真实投递；先 --dry-run 预览，再 --yes 确认）")]
     Send {
         #[arg(long)]
@@ -1413,6 +1449,92 @@ async fn run_mail(command: MailCommand, json: bool) -> Result<bool, Box<dyn std:
                 println!("{}", json!({ "url": url }));
             } else {
                 println!("{url}");
+            }
+            Ok(true)
+        }
+        MailCommand::Read {
+            account,
+            device,
+            id,
+            folder,
+            out,
+        } => {
+            let client = mail_client(account, device).await?;
+            let detail = client.message(folder, &id).await?;
+            if json {
+                println!("{}", serde_json::to_string(&detail)?);
+            } else {
+                println!("主题：{}", detail.subject);
+                println!("发件人：{}", detail.from.join("，"));
+                println!("收件人：{}", detail.to.join("，"));
+                if !detail.cc.is_empty() {
+                    println!("抄送：{}", detail.cc.join("，"));
+                }
+                if let Some(time) = &detail.sent_time {
+                    println!("时间：{time}");
+                }
+                if detail.attachments.is_empty() {
+                    println!("附件：无");
+                } else {
+                    println!("附件：{} 个", detail.attachments.len());
+                    for attachment in &detail.attachments {
+                        println!(
+                            "  [{}] {}（{}，约 {} KB）",
+                            attachment.id,
+                            attachment.filename,
+                            attachment.content_type,
+                            attachment.estimate_size / 1024
+                        );
+                    }
+                }
+                let body = detail
+                    .text
+                    .as_deref()
+                    .filter(|text| !text.trim().is_empty())
+                    .or(detail.html.as_deref())
+                    .unwrap_or("（正文为空）");
+                match out {
+                    Some(path) => {
+                        std::fs::write(&path, body)?;
+                        println!("正文已写入 {}", path.display());
+                    }
+                    None => {
+                        println!("—— 正文 ——");
+                        println!("{body}");
+                    }
+                }
+            }
+            Ok(true)
+        }
+        MailCommand::Download {
+            account,
+            device,
+            id,
+            folder,
+            attachment,
+            out,
+        } => {
+            let client = mail_client(account, device).await?;
+            let (meta, bytes) = client.attachment(folder, &id, attachment).await?;
+            let path = out.unwrap_or_else(|| PathBuf::from(&meta.filename));
+            std::fs::write(&path, &bytes)?;
+            if json {
+                println!(
+                    "{}",
+                    json!({
+                        "file": path.display().to_string(),
+                        "filename": meta.filename,
+                        "contentType": meta.content_type,
+                        "bytes": bytes.len(),
+                    })
+                );
+            } else {
+                println!(
+                    "已保存 {}（{}，{} 字节）",
+                    path.display(),
+                    meta.filename,
+                    bytes.len()
+                );
             }
             Ok(true)
         }

@@ -202,7 +202,7 @@
 | 教务 EAS（学期 / 课表 / 成绩 / 考试） | ✅ | `crates/zzu-cas/src/eas.rs` | 响应信封与解析单测（8 项） |
 | 空教室（可选条件 + 分页 + 全量并发抓取） | ✅ | `crates/zzu-cas/src/classroom.rs` | 分页解析 / 座位串化 / 时钟归一等单测（5 项） |
 | 培养方案（按类别并发 + 模块树） | ✅ | `crates/zzu-cas/src/plan.rs` | 模块树 / 学分 / 状态归一等单测（4 项） |
-| 邮箱（Coremail JSON，未读 / 收件箱 / 网页入口） | ✅ | `crates/zzu-cas/src/mail.rs` | 会话换票 / 信封 / 摘要解析单测（5 项） |
+| 邮箱（Coremail JSON，未读 / 收件箱 / 网页入口 / 正文 / 附件下载） | ✅ | `crates/zzu-cas/src/mail.rs` | 会话换票 / 信封 / 摘要 / 读信 / 附件切片解码单测（8 项）；真号下载 jpg + 两个 zip 校验通过 |
 | 图书馆 / 预约 / 请假等 SSO 跳转 | ✅ | `crates/zzu-cas/src/sso.rs` | 跳转地址拼装单测（3 项） |
 | 桌面端空教室 / 培养方案 / 邮箱 / 服务面板 | ✅ | `src-tauri/src/app.rs`、`ui` | 编译 + `cargo check -p zzu-campus-desktop` |
 | 成绩单（按学期归并 + 绩点排名） | ✅ | `crates/zzu-cas/src/transcript.rs` | 归并 / 未评教屏蔽 / 重修去重 / 排名校验单测（4 项） |
@@ -210,7 +210,7 @@
 | 课表导出日历（RRULE + EXDATE + 时区） | ✅ | `crates/zzu-cas/src/calendar.rs` | 合并 / 断周 / 折行 / 转义单测（4 项） |
 | 成绩单导出（HTML 打印件 / CSV） | ✅ | `crates/zzu-cas/src/transcript.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | HTML 转义 / CSV 引号 / HTML、CSV 渲染单测（2 项） |
 | 邮件发信（Coremail `mbox:compose`，纯文本 / HTML） | ✅ | `crates/zzu-cas/src/mail.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | 草稿校验 / 请求体 / 回执解析单测（4 项）；无真号验证 |
-| 图书馆借阅记录 | ⬜ 未做 | — | 需登录图书馆 OPAC，无凭据无法确证接口 |
+| 图书馆借阅记录 | ⬜ 未做 | — | 已探明链路：`uaslib.zzu.edu.cn/cas/dummylogin` → `cas/t/login`（带 idToken）→ `uaslib/cas/login` 的 **Vue 二次登录表单**（lt / _eventId / casSecret / vcode），需实现该表单登录后才能取 `findlib.zzu.edu.cn` 的 MyLibBorrowNow 数据 |
 
 **为什么停在教务只读接口**：空教室（分页并发 + 楼栋/房型筛选）与培养方案、邮箱各自是一个独立大模块（libzzu 对应源码合计 >250KB），且解析强依赖真实响应样本；在没有可用账号的前提下无法做端到端验证，只做 stub 单测的收益低于风险。这些留作后续独立迭代。
 

@@ -218,16 +218,28 @@ impl EasClient {
     ///
     /// 令牌不可用、网络失败或响应结构异常时返回错误。
     pub async fn classroom_catalog(&self) -> Result<ClassroomCatalog, CasError> {
-        let (campuses, buildings, room_types, floors, units) = tokio::join!(
+        let (campuses, room_types, floors, units) = tokio::join!(
             self.get("/eams-micro-server/api/v1/room/place/campus", &[]),
-            self.get("/eams-micro-server/api/v1/room/place/building", &[]),
             self.get("/eams-micro-server/api/v1/room/place/roomTypes", &[]),
             self.get("/eams-micro-server/api/v1/room/place/floors", &[]),
             self.get("/eams-micro-server/api/v1/room/system/course-units", &[]),
         );
+        let campuses = parse_nodes(campuses?);
+        // 楼栋接口必须带 campusAssoc，否则服务端返回 500。
+        let mut buildings = Vec::new();
+        for campus in &campuses {
+            let assoc = campus.id.to_string();
+            let nodes = self
+                .get(
+                    "/eams-micro-server/api/v1/room/place/building",
+                    &[("campusAssoc", assoc.as_str())],
+                )
+                .await?;
+            buildings.extend(parse_nodes(nodes));
+        }
         Ok(ClassroomCatalog {
-            campuses: parse_nodes(campuses?),
-            buildings: parse_nodes(buildings?),
+            campuses,
+            buildings,
             room_types: parse_nodes(room_types?),
             floors: parse_floors(floors?),
             units: parse_units(units?),
@@ -394,7 +406,7 @@ fn clock_of(value: Option<&Value>) -> Option<String> {
 }
 
 fn parse_classroom_page(result: &Value, page: u32, page_size: u32) -> ClassroomPage {
-    let meta = result.get("page");
+    let meta = result.get("page").or_else(|| result.get("_page_"));
     let total_items = integer_of(meta.and_then(|meta| meta.get("totalRows")))
         .or_else(|| integer_of(result.get("totalRows")))
         .and_then(|total| u32::try_from(total).ok())
@@ -574,6 +586,19 @@ mod tests {
         assert_eq!(units[0].start_time.as_deref(), Some("08:00"));
         assert_eq!(units[1].start_time.as_deref(), Some("09:00"));
         assert_eq!(units[1].end_time.as_deref(), Some("10:40"));
+    }
+
+    #[test]
+    fn parse_page_reads_underscore_page_meta() {
+        let raw = json!({
+            "data": [{ "id": 1, "code": "011401", "nameZh": "建材实验室", "buildingId": 368 }],
+            "_page_": { "currentPage": 1, "rowsInPage": 1, "rowsPerPage": 5, "totalPages": 208, "totalRows": 1040 }
+        });
+        let page = parse_classroom_page(&raw, 1, 5);
+        assert_eq!(page.total_items, 1040);
+        assert_eq!(page.total_pages, 208);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].code, "011401");
     }
 
     #[test]

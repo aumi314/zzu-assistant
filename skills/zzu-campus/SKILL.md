@@ -39,6 +39,8 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 学业预警 / 学籍 / 校历等教务页面 | `zzu-campus eas apps` / `eas app-url <key> --account <账号>` | 否（含会话票据） |
 | 查邮箱未读 / 收件箱 | `zzu-campus mail unread` / `mail list --page 1` | 是（需登录） |
 | 取网页版邮箱免登录入口 | `zzu-campus mail url --account <账号>` | 否（含会话票据） |
+| 读邮件正文 / 看附件 | `zzu-campus mail read --account <账号> --id <邮件编号> [--out 正文.txt]` | 是（需登录） |
+| 下载附件 | `zzu-campus mail download --account <账号> --id <邮件编号> --attachment <附件编号> [--out 保存路径]` | 是（需登录） |
 | 列可免登录跳转的业务系统 | `zzu-campus sso list` | 是 |
 | 生成某系统免登录地址（图书馆等） | `zzu-campus sso url <key> --account <账号>` | 否（含会话票据） |
 
@@ -99,6 +101,8 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `mail unread`：收件箱未读数。
 - `mail list [--page N] [--size N]`：收件箱摘要，按到达时间倒序，返回 `from/subject/receivedTime/isRead/hasAttachment/summary`。
 - `mail url`：网页版邮箱免登录地址。**含会话票据**，只回显给用户本人。
+- `mail read --id <编号>`：读单封邮件，返回主题 / 发件人 / 收件人 / 时间 / 正文 / 附件清单（附件含 id、文件名、类型、大小）；`--out` 把正文落盘（HTML 优先，缺省纯文本）。
+- `mail download --id <编号> --attachment <附件编号>`：下载附件（走 `mbox:getMessageData` 取原始报文后按偏移切片解码），缺省按附件原名保存到当前目录，`--out` 指定路径。
 
 `zzu-campus sso` 生成带 `idToken` 的免登录跳转地址：
 
