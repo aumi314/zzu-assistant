@@ -176,7 +176,7 @@
 - 把 libzzu `auth.rs` 的 RSA 登录 + MFA 流程移植为 `crates/campus` 的 `cas` 模块；凭据同样进凭据库。
 - 提供 `user_info` 展示姓名/院系，替代纯学号展示。
 
-### P2：功能扩张（按需求取舍）——已落地空教室 / 培养方案 / 邮箱 / SSO，余学业预警与图书馆借阅
+### P2：功能扩张（按需求取舍）——已落地空教室 / 培养方案 / 邮箱 / SSO / 图书馆借阅，余学业预警（仅单页应用入口）
 - 校园卡余额、宿舍电量（高频刚需，复用 ecard SM2/SM4）；课表（复用 eas + .ics 导出）。
 
 ### 工程注意
@@ -210,7 +210,16 @@
 | 课表导出日历（RRULE + EXDATE + 时区） | ✅ | `crates/zzu-cas/src/calendar.rs` | 合并 / 断周 / 折行 / 转义单测（4 项） |
 | 成绩单导出（HTML 打印件 / CSV） | ✅ | `crates/zzu-cas/src/transcript.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | HTML 转义 / CSV 引号 / HTML、CSV 渲染单测（2 项） |
 | 邮件发信（Coremail `mbox:compose`，纯文本 / HTML） | ✅ | `crates/zzu-cas/src/mail.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | 草稿校验 / 请求体 / 回执解析单测（4 项）；无真号验证 |
-| 图书馆借阅记录 | ⬜ 未做 | — | 已探明链路：`uaslib.zzu.edu.cn/cas/dummylogin` → `cas/t/login`（带 idToken）→ `uaslib/cas/login` 的 **Vue 二次登录表单**（lt / _eventId / casSecret / vcode），需实现该表单登录后才能取 `findlib.zzu.edu.cn` 的 MyLibBorrowNow 数据 |
+| 图书馆借阅（借阅历史 / 统计） | ✅ | `crates/zzu-cas/src/library.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | 票据地址拼装 / 错误码表 / 分页校验单测（3 项）；链路：CAS `idToken` → `cas/t/login?origService&origCasSecret` → `uaslib/cas/zzuCas/login` → `findlib` 会话 |
+
+### 图书馆（uaslib + findlib）协议笔记
+
+- `findlib.zzu.edu.cn` 是 ERSP 单页应用，登录按钮跳 `https://uaslib.zzu.edu.cn/cas/login?service=<transition?targetUrl=...>`（不带 `casSecret`）。
+- uaslib 是「CAS 代理商」：`/cas/login` 是本地账号表单（`execution` + `_eventId=submit` + `username` + SM2 密文密码 + `service` + `casSecret`），`/cas/dummylogin/login` 才是统一认证入口。
+- 统一认证账号在本地表单上会被拒：密码正确时返回 `errorCode=206`（登录类型不匹配），密码错误返回 `201`。**不要把 206 当密码错误。**
+- 正确链路：`GET https://cas.s.zzu.edu.cn/cas/t/login?service=<enc https://uaslib.zzu.edu.cn/cas/zzuCas/login>&origService=<enc findlib transition>&origCasSecret=fagf1345hs&idToken=<CAS 令牌>` → 302 到 `uaslib/cas/zzuCas/login?ticket=ST-...` → 种下 uaslib 会话 → 302 到 `findlib/transition` → 种下 findlib 会话。
+- 会话确认与数据接口：`GET /clcnsearch/primo/counters?lang=zh_CN`、`POST /clcnsearch/primo/listUserLoanhistory`（form `accountid/pageNo/pageSize/starttime/endtime`）、`POST /clcnsearch/primo/loanHistoryTime`；未登录一律 `{"code":-1,"msg":"系统异常","data":null}`。
+- 错误码表（登录页 `ERROR_MESSAGES`）：201 用户名或密码错误、202 禁用、203 锁定、204 密码过期、205 内部异常、206 登录类型不匹配、208 三分钟内错误过多、209 调用学校 API 异常。
 
 **为什么停在教务只读接口**：空教室（分页并发 + 楼栋/房型筛选）与培养方案、邮箱各自是一个独立大模块（libzzu 对应源码合计 >250KB），且解析强依赖真实响应样本；在没有可用账号的前提下无法做端到端验证，只做 stub 单测的收益低于风险。这些留作后续独立迭代。
 

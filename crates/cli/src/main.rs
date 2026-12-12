@@ -73,6 +73,11 @@ enum Command {
         #[command(subcommand)]
         command: SsoCommand,
     },
+    #[command(about = "图书馆：借阅历史与借阅统计")]
+    Library {
+        #[command(subcommand)]
+        command: LibraryCommand,
+    },
     #[cfg(target_os = "linux")]
     #[command(about = "定期检查，使用 systemd 服务凭据自动重登")]
     Watch,
@@ -383,6 +388,28 @@ enum MailCommand {
 }
 
 #[derive(Subcommand)]
+enum LibraryCommand {
+    #[command(about = "分页查看借阅历史（含未还）")]
+    Borrow {
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+        #[arg(long, default_value_t = 1, help = "页码，从 1 开始")]
+        page: u32,
+        #[arg(long, default_value_t = 20, help = "每页条数")]
+        size: u32,
+    },
+    #[command(about = "借阅统计")]
+    Stats {
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum SsoCommand {
     #[command(about = "列出可跳转的业务系统")]
     List,
@@ -436,6 +463,9 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
     if let Command::Sso { command } = args.command {
         return run_sso(command, json).await;
     }
+    if let Command::Library { command } = args.command {
+        return run_library(command, json).await;
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let interface = args.interface.as_deref();
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -462,6 +492,7 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
         Command::Eas { .. } => unreachable!("Eas 已在前面返回"),
         Command::Mail { .. } => unreachable!("Mail 已在前面返回"),
         Command::Sso { .. } => unreachable!("Sso 已在前面返回"),
+        Command::Library { .. } => unreachable!("Library 已在前面返回"),
         #[cfg(target_os = "linux")]
         Command::Watch | Command::EncryptCredential { .. } => None,
     };
@@ -1625,6 +1656,67 @@ async fn run_mail(command: MailCommand, json: bool) -> Result<bool, Box<dyn std:
             Ok(true)
         }
     }
+}
+
+async fn run_library(
+    command: LibraryCommand,
+    json: bool,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    match command {
+        LibraryCommand::Borrow {
+            account,
+            device,
+            page,
+            size,
+        } => {
+            let library = library_client(account, device).await?;
+            let history = library.borrow_history(page, Some(size)).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&history)?);
+            } else if history.items.is_empty() {
+                println!("没有借阅记录（第 {page} 页）");
+            } else {
+                println!(
+                    "借阅记录：第 {} 页，每页 {} 条，共 {} 条",
+                    history.page, history.page_size, history.total
+                );
+                for record in &history.items {
+                    let returned = if record.return_time.trim().is_empty()
+                        || record.return_time.trim() == "-"
+                    {
+                        "未还".to_string()
+                    } else {
+                        format!("已还 {}", record.return_time)
+                    };
+                    println!(
+                        "  {}（{}） 借出 {}  {}",
+                        record.book_title, record.author, record.loan_date, returned
+                    );
+                }
+            }
+        }
+        LibraryCommand::Stats { account, device } => {
+            let library = library_client(account, device).await?;
+            let stats = library.loan_stats().await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&stats)?);
+            } else {
+                println!("{stats}");
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// 完成统一身份认证并返回图书馆客户端。
+async fn library_client(
+    account: String,
+    device: Option<String>,
+) -> Result<zzu_cas::LibraryClient, Box<dyn std::error::Error>> {
+    let (cas, _) = cas_login(account.clone(), device).await?;
+    let library = zzu_cas::LibraryClient::new(account, "")?;
+    library.login_with_token(&cas).await?;
+    Ok(library)
 }
 
 async fn run_sso(command: SsoCommand, json: bool) -> Result<bool, Box<dyn std::error::Error>> {

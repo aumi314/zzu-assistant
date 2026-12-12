@@ -43,6 +43,8 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 下载附件 | `zzu-campus mail download --account <账号> --id <邮件编号> --attachment <附件编号> [--out 保存路径]` | 是（需登录） |
 | 列可免登录跳转的业务系统 | `zzu-campus sso list` | 是 |
 | 生成某系统免登录地址（图书馆等） | `zzu-campus sso url <key> --account <账号>` | 否（含会话票据） |
+| 查图书馆借阅记录 | `zzu-campus library borrow --account <账号> [--page 1 --size 20]` | 是（需登录） |
+| 查图书馆借阅统计 | `zzu-campus library stats --account <账号>` | 是（需登录） |
 
 ## 统一身份认证（CAS）
 
@@ -108,6 +110,15 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 
 - `sso list`：可跳转的系统与 key（library / library-reservation / leave / sports-venue / digital-logistics / online-service-hall / president-mailbox / ecard / email）。
 - `sso url <key> --account <账号>`：输出该系统的免登录地址。**含会话票据**，只回显给用户本人，不要写进日志或聊天记录。
+
+## 图书馆借阅（`library`）
+
+`zzu-campus library` 用 CAS 的 `userToken` 走「`cas/t/login?origService&origCasSecret` → `uaslib/cas/zzuCas/login`」换出 uaslib 会话，再落到 `findlib`：
+
+- `library borrow [--page N] [--size N]`：借阅历史（含未还），返回 `items[].bookTitle/author/loanDate/returnTime` 与 `page/pageSize/total`；`returnTime` 为 `-` 表示未还。
+- `library stats`：借阅统计（`loanHistoryTime` 原样返回）。
+
+注意：uaslib 的本地登录只对图书馆自建账号开放，用学号直连登录页会被拒（`errorCode=206`，登录类型不匹配），必须走上面的令牌链路。
 
 ## 结构化输出约定
 

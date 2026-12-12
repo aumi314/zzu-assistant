@@ -15,7 +15,7 @@ hex = "0.4"
 sm2 = { version = "0.14", default-features = false, features = ["pke", "alloc", "getrandom"] }
 sm4 = "0.6"
 ecb = { version = "0.2", features = ["alloc"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "gzip", "charset", "json"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "gzip", "charset", "json", "cookies"] }
 rsa = { version = "0.9", features = ["sha2"] }
 serde.workspace = true
 serde_json.workspace = true

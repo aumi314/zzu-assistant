@@ -1179,6 +1179,45 @@ async fn mail_webmail_url(app: AppHandle) -> Result<String, String> {
     client.webmail_url().await.map_err(|e| e.to_string())
 }
 
+/// 图书馆客户端（复用统一身份认证令牌换取 uaslib 会话）。
+async fn ensure_library(app: &AppHandle) -> Result<zzu_cas::LibraryClient, String> {
+    let cas = ensure_cas(app).await?;
+    if !cas.is_logged_in().await {
+        return Err("请先登录统一身份认证后再查看图书馆借阅。".to_owned());
+    }
+    let credentials = blocking(storage::credentials)
+        .await?
+        .ok_or_else(|| "请先保存统一身份认证账号密码。".to_owned())?;
+    let library =
+        zzu_cas::LibraryClient::new(credentials.account(), "").map_err(|e| e.to_string())?;
+    library
+        .login_with_token(&cas)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(library)
+}
+
+/// 借阅历史（分页，含未还）。
+#[tauri::command]
+async fn library_borrow(
+    app: AppHandle,
+    page: Option<u32>,
+    size: Option<u32>,
+) -> Result<zzu_cas::LoanHistoryPage, String> {
+    let library = ensure_library(&app).await?;
+    library
+        .borrow_history(page.unwrap_or(1), size)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// 借阅统计。
+#[tauri::command]
+async fn library_stats(app: AppHandle) -> Result<serde_json::Value, String> {
+    let library = ensure_library(&app).await?;
+    library.loan_stats().await.map_err(|e| e.to_string())
+}
+
 /// 读取单封邮件正文与附件列表。
 #[tauri::command]
 async fn mail_detail(
@@ -1445,6 +1484,8 @@ pub fn run() {
             mail_send,
             mail_detail,
             mail_download,
+            library_borrow,
+            library_stats,
             service_list,
             service_link,
             eas_app_list,

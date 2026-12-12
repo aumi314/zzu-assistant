@@ -102,6 +102,7 @@
         <button class="tab" type="button" role="tab" data-tab="plan">培养方案</button>
         <button class="tab" type="button" role="tab" data-tab="transcript">成绩单</button>
         <button class="tab" type="button" role="tab" data-tab="mail">邮箱</button>
+        <button class="tab" type="button" role="tab" data-tab="library">借阅</button>
         <button class="tab" type="button" role="tab" data-tab="services">服务</button>
       </div>
 
@@ -380,6 +381,24 @@
           <span id="transcript-feedback" class="inline-hint"></span>
         </div>
         <div id="transcript-view" class="plan-list"></div>
+      </div>
+
+      <div class="tab-panel" data-panel="library" hidden>
+        <div class="inline-actions">
+          <label class="field inline-field">
+            <span>页码</span>
+            <input id="library-page" type="number" min="1" step="1" value="1">
+          </label>
+          <label class="field inline-field">
+            <span>每页</span>
+            <input id="library-size" type="number" min="1" max="100" step="1" value="20">
+          </label>
+          <button id="library-load" class="secondary-button compact" type="button">加载借阅记录</button>
+          <button id="library-stats" class="secondary-button compact" type="button">借阅统计</button>
+          <span id="library-feedback" class="inline-hint"></span>
+        </div>
+        <ul id="library-list" class="mail-list"></ul>
+        <pre id="library-stats-view" class="plan-list" hidden></pre>
       </div>
 
       <div class="tab-panel" data-panel="mail" hidden>

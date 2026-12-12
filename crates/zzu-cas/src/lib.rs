@@ -14,6 +14,7 @@ mod classroom;
 mod crypto;
 mod eas;
 mod ecard;
+mod library;
 mod mail;
 mod models;
 mod plan;
@@ -31,6 +32,9 @@ pub use classroom::{
 pub use eas::{CourseSession, EasClient, ExamEntry, GradeEntry, Semester};
 pub use ecard::{
     EcardClient, EnergyAccount, EnergyRecharge, PaymentCode, Transaction, TransactionKind,
+};
+pub use library::{
+    DEFAULT_LOAN_PAGE_SIZE, LibraryClient, LoanHistoryPage, LoanRecord, MAX_LOAN_PAGE_SIZE,
 };
 pub use mail::{
     DEFAULT_MAIL_PAGE_SIZE, MAX_MAIL_BODY_CHARS, MAX_MAIL_PAGE_SIZE, MAX_MAIL_SUBJECT_CHARS,

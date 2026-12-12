@@ -124,6 +124,13 @@
     mailPage: document.getElementById('mail-page'),
     mailLoad: document.getElementById('mail-load'),
     mailFeedback: document.getElementById('mail-feedback'),
+    libraryPage: document.getElementById('library-page'),
+    librarySize: document.getElementById('library-size'),
+    libraryLoad: document.getElementById('library-load'),
+    libraryStats: document.getElementById('library-stats'),
+    libraryList: document.getElementById('library-list'),
+    libraryStatsView: document.getElementById('library-stats-view'),
+    libraryFeedback: document.getElementById('library-feedback'),
     mailList: document.getElementById('mail-list'),
     mailDetail: document.getElementById('mail-detail'),
     serviceList: document.getElementById('service-list'),
@@ -360,6 +367,9 @@
       }
       if (name === 'mail') {
         refreshMailUnread();
+      }
+      if (name === 'library') {
+        loadLibrary();
       }
       if (name === 'services') {
         loadServices();
@@ -1423,6 +1433,68 @@
   });
 
   // ---- 邮箱 ----
+  function renderLibrary(history) {
+    elements.libraryList.replaceChildren();
+    if (!history.items.length) {
+      const empty = document.createElement('li');
+      empty.className = 'mail-empty';
+      empty.textContent = `没有借阅记录（第 ${history.page} 页）`;
+      elements.libraryList.append(empty);
+      return;
+    }
+    for (const record of history.items) {
+      const item = document.createElement('li');
+      item.className = 'mail-item';
+      const title = document.createElement('div');
+      title.className = 'mail-subject';
+      title.textContent = record.bookTitle;
+      const meta = document.createElement('div');
+      meta.className = 'mail-meta';
+      const returned =
+        !record.returnTime || record.returnTime.trim() === '-'
+          ? '未还'
+          : `已还 ${record.returnTime}`;
+      meta.textContent = `${record.author}｜借出 ${record.loanDate}｜${returned}`;
+      item.append(title, meta);
+      elements.libraryList.append(item);
+    }
+  }
+
+  async function loadLibrary() {
+    if (!elements.libraryLoad) {
+      return;
+    }
+    const page = Number(elements.libraryPage?.value || 1);
+    const size = Number(elements.librarySize?.value || 20);
+    setHint(elements.libraryFeedback, '正在读取借阅记录…');
+    try {
+      const history = await invoke('library_borrow', { page, size });
+      renderLibrary(history);
+      setHint(
+        elements.libraryFeedback,
+        `第 ${history.page} 页，共 ${history.total} 条`,
+        'success',
+      );
+    } catch (error) {
+      setHint(elements.libraryFeedback, readErrorMessage(error), 'error');
+    }
+  }
+
+  async function loadLibraryStats() {
+    if (!elements.libraryStats) {
+      return;
+    }
+    setHint(elements.libraryFeedback, '正在读取借阅统计…');
+    try {
+      const stats = await invoke('library_stats');
+      elements.libraryStatsView.hidden = false;
+      elements.libraryStatsView.textContent = JSON.stringify(stats, null, 2);
+      setHint(elements.libraryFeedback, '统计已更新', 'success');
+    } catch (error) {
+      setHint(elements.libraryFeedback, readErrorMessage(error), 'error');
+    }
+  }
+
   function refreshMailUnread() {
     withOperation(() => invoke('mail_unread'), { reportToMain: false })
       .then((count) => setHint(elements.mailUnreadValue, `未读 ${count} 封`))
@@ -1530,6 +1602,8 @@
   }
 
   elements.mailUnread.addEventListener('click', refreshMailUnread);
+  elements.libraryLoad.addEventListener('click', loadLibrary);
+    elements.libraryStats.addEventListener('click', loadLibraryStats);
 
   elements.mailLoad.addEventListener('click', () => {
     const page = elements.mailPage.value ? Number(elements.mailPage.value) : 1;
