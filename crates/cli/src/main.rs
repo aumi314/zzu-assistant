@@ -7,8 +7,10 @@ use clap::{Parser, Subcommand};
 use serde_json::json;
 use zzu_campus::{CampusClient, Credentials, NetworkState, PortalEncryption, discover_portal_info};
 
+use std::path::PathBuf;
+
 #[cfg(target_os = "linux")]
-use std::{env, fs, path::PathBuf, time::Instant};
+use std::{env, fs, time::Instant};
 #[cfg(target_os = "linux")]
 use zeroize::Zeroizing;
 #[cfg(target_os = "linux")]
