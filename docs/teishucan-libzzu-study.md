@@ -33,7 +33,7 @@
 - **libzzu**：MIT OR Apache-2.0。`crates/zzu` 是异步 Rust 库；`crates/libzzu` 用 cbindgen 导出 C ABI（`#![forbid(unsafe_code)]`，ABI 版本 5.1）。
 - **zzu-kotlin**：Apache-2.0，KMP 绑定，maven 坐标 `com.illustar0:zzu`，各平台内置预编译原生库（Android 4 ABI 的 .so、JVM 内 mac/linux/win x86_64+aarch64、Apple 内嵌 .a）。
 
-**对 zzu-assistant 的意义**：zzu-assistant 是纯 Rust（`crates/campus` + `crates/cli` + Tauri 2 桌面）。它当前只做了「校园网 Portal 认证」这一条链路，且是**硬编码单点实现**。libzzu 的 `network` 模块已经把这条链路做全（自动探测、XOR、运营商后缀、logout、自助服务踢设备），并额外覆盖 CAS/教务/校园卡/电控/邮箱。**最直接的复用点就是移植 libzzu 的 `crates/zzu/src/network.rs` 到 `crates/campus`。**
+**对 zzu-assistant 的意义**：zzu-assistant 是纯 Rust（`crates/campus` + `crates/cli` + Tauri 2 桌面）。它最初只有「硬编码单点」的校园网认证，libzzu 的 `network` 模块（自动探测、XOR、运营商后缀、logout、自助服务）是这次重构的协议依据，CAS/教务/校园卡/电控/邮箱则被移植进 `crates/zzu-cas`。`crates/zzu/src/network.rs` 与 `auth.rs`/`eas/`/`ecard.rs`/`mail.rs` 都在 `third_party/libzzu` 里可查。
 
 ---
 
@@ -105,20 +105,39 @@
 - `GET /Self/login/` 拿 `checkcode` → `GET /Self/login/randomCode?t=` → `POST /Self/login/verify` 表单（账号密码+验证码）→ 判断 URL 是否含 `dashboard`。
 - `online_devices` = `GET /Self/dashboard/getOnlineList?...`；`kick_device` = `GET /Self/dashboard/tooffline?sessionid=`；`logout` = `GET /Self/login/logout`。
 
-### 3.7 zzu-assistant 当前实现 vs libzzu 差距
-| 能力 | zzu-assistant（现状） | libzzu |
-|---|---|---|
-| portal 地址 | **硬编码** `portal1.zzu.edu.cn:802` | a41.js 动态探测 domainName/端口 |
-| 跳转校验 | 固定 `172.16.4.14/a79.htm` | 从 bilibili 重定向动态取 user_ip |
-| jsVersion / terminal_type | `4.1.3` / `1` | `4.2.2` / `3` |
-| wlan_user_mac | 取跳转 MAC | 固定 `000000000000` |
-| XOR 加密 | 无 | 有 |
-| 运营商后缀 | 无 | `isps()` + 手动 `@cmcc` 等 |
-| logout 下线 | 无 | 有 |
-| 自助服务踢设备 | 无 | 有 |
-| CAS/MFA/教务/校园卡/电控/邮箱 | 无 | 全套 |
+### 3.7 zzu-assistant 的移植结果
 
-> 结论：zzu-assistant 想从「只认一个 portal」升级为「任意郑大网络环境可用 + 多设备管理」，直接移植 `network.rs` 即可补齐前 8 项。CAS/教务等属于产品扩张，另行规划。
+§3.1–§3.5 的八项差异（动态探测、`4.2.2` / `terminal_type=3`、零 MAC、XOR、运营商、logout）已全部补齐，落点见 §7。仍与 libzzu 不同的是**在线设备查询**：zzu-assistant 走门户的 `online_list`（见 §3.8），libzzu 走 `/Self` 自助服务（实测两台门户的 `/Self/*` 均返回 nginx 404，即路由未部署，`self_service.rs` 保留但无法在线验证）。
+
+### 3.8 在线会话查询（`online_list`）与多 AC 拓扑
+
+门户脚本 `a41.js` 里 `checkStatus` 会调 `portal_api + 'online_list'`，这是**账号级**的在线终端列表，只传学号即可，不需要密码：
+
+```
+GET {portal}/eportal/portal/online_list?callback=dr1005&user_account=<学号>
+    &user_password=&wlan_user_mac=&wlan_user_ip=<base64(本机IP)>&wlan_user_ipv6=
+    &jsVersion=4.2.2&lang=zh
+→ dr1005({"result":1,"msg":"获取用户在线信息成功！","list":[{"online_session":54220,
+   "online_time":"2026-12-13 16:44:10","online_ip":"10.166.210.200","online_mac":"901057d0877f",
+   "time_long":"9455","uplink_bytes":"1341667","downlink_bytes":"1447274",
+   "nas_ip":"...","user_account":"202510010119","is_bind_mac":"1","is_owner_ip":"0"}],"total":1})
+```
+
+与 `GET /drcom/chkstatus` 的区别：`chkstatus` 的 `olno` / `olmac` **只统计本机 IP 的会话**（一直为 1），不能用来数设备。
+
+**关键：每个 AC 只报自己网段的会话。** 校内至少两台 AC：
+
+| 门户 | 地址 | 管辖网段（实测） |
+|---|---|---|
+| portal0 | `172.16.0.114`（:802 https / :801 http） | `10.166.x` |
+| portal1 | `172.16.4.14` | `10.172.x` |
+
+- 从 `10.166.210.200` 查 portal1 的 `online_list` 返回 `{"result":0,"msg":"获取用户在线信息数据为空！"}`，查 portal0 正常；从 `10.172.4.66` 则相反（portal1 返回 302，portal0 直接 `000` 超时）。
+- 因此单台机器只能看到自己所在 AC 的会话。`zzu-campus devices` 会遍历所有可达 AC 并合并去重，但**跨网段的终端仍要在那个网段的机器上查**。
+- 2026-12-13 实测：同一账号 3 台设备分布两 AC（`10.166.209.105` iPad、`10.166.210.200` 本机在 portal0；`10.172.4.66` 在 portal1），三台同时在线未被踢——配额更可能是按 AC 各算，而不是账号级 3 台。
+- AC 由所连 AP 决定，客户端选不了：换 AC 只能换位置/换 AP。
+- 踢线未打通：`/eportal/portal/{offline,kick,tooffline,offline_session,logout}` 都返回 ThinkPHP「页面错误」异常页。
+- 排障：本机若跑 Clash / mihomo 等 TUN 代理，去往 `10.166.x`、`172.16.x` 的请求会被劫持成 `000`/空响应，curl 要加 `--noproxy '*'`；`portal0.zzu.edu.cn` 在本机 DNS 可能解析为空，用 IP 直连。
 
 ---
 
@@ -184,27 +203,30 @@
 - Linux/macOS 的 `--interface` 绑定源地址能力 libzzu 用 `sourceAddress: user_ip|system` 表达，移植时保留 zzu-assistant 现有 `.interface()` 作为 system 模式。
 - 若走「直接依赖 libzzu C ABI」而非移植源码：zzu-assistant 作为 Rust 项目更适合**直接移植源码**（同语言、免 FFI、可裁剪 feature），不建议为单一 campus 模块引入 C ABI 层。
 
-## 7. 落地进度对照（截至本次接手）
+## 7. 落地进度对照（截至 2026-12-13）
 
 | 能力 | 状态 | 代码位置 | 验证方式 |
 |---|---|---|---|
 | portal 自动探测（a41.js → domainName/端口） | ✅ | `crates/campus/src/portal.rs` | 本地 stub server 单测 |
-| 强制门户识别 + 登录（4.2.2 / terminal_type=3 / MAC 可配） | ✅ | `crates/campus/src/client.rs` | stub server 单测（19 项） |
+| 强制门户识别 + 登录（4.2.2 / terminal_type=3 / MAC 可配） | ✅ | `crates/campus/src/client.rs` | stub server 单测（21 项） |
 | XOR 加密登录 | ✅ | `crates/campus/src/crypto.rs` | 单测 |
 | 运营商列表 isps() | ✅ | `crates/campus/src/portal.rs` | stub server（GBK hipad.js） |
-| 下线 logout / 自助服务踢设备 | ✅ | `crates/campus/src/self_service.rs` | stub server + 桌面端实跑 |
-| CAS 登录 + RSA + 短信 MFA | ✅ | `crates/zzu-cas/src` | stub server 单测（26 项） |
+| 下线 logout | ✅ | `crates/campus/src/client.rs` | stub server + 线上实跑 |
+| 自助服务踢设备（`/Self`） | ⬜ 未打通 | `crates/campus/src/self_service.rs` | 两台门户的 `/Self/login/`、`/Self/dashboard/getOnlineList` 均 nginx 404（路由未部署）；eportal 的 kick 路由返回 ThinkPHP 异常页 |
+| 在线终端查询（`online_list`，多 AC 合并） | ✅ | `crates/campus/src/client.rs` | 线上实跑：2026-12-13 查到两 AC 共 3 台设备 |
+| CAS 登录 + RSA + 短信 MFA | ✅ | `crates/zzu-cas/src` | stub server 单测（crate 合计 80 项） |
 | 校园卡余额 / 账单 / 校园码 | ✅ | `crates/zzu-cas/src/ecard.rs` | stub server（SM2/SM4 夹具） |
 | 宿舍电量 / 电费充值（两阶段确认） | ✅ | `crates/zzu-cas/src/ecard.rs` | stub server + 桌面端实跑 |
 | 学校收银台充值（微信/支付宝） | ✅ | `crates/zzu-cas/src/cashier.rs` | 表单解析单测 |
-| 桌面端（Tauri）五个面板 + 托盘 | ✅ | `src-tauri`、`ui` | 真机 UI Automation 冒烟 |
-| CLI（status/login/logout/discover/isps/ac/card） | ✅ | `crates/cli/src/main.rs` | 非交互路径实跑 |
-| 教务 EAS（学期 / 课表 / 成绩 / 考试） | ✅ | `crates/zzu-cas/src/eas.rs` | 响应信封与解析单测（8 项） |
-| 空教室（可选条件 + 分页 + 全量并发抓取） | ✅ | `crates/zzu-cas/src/classroom.rs` | 分页解析 / 座位串化 / 时钟归一等单测（5 项） |
+| 桌面端（Tauri）十二个面板 + 托盘 | ✅ | `src-tauri`、`ui` | 真机 UI Automation 冒烟 |
+| CLI（status/login/logout/discover/isps/devices/ac/card/eas/mail/library/sso/watch） | ✅ | `crates/cli/src/main.rs` | 非交互路径实跑 |
+| 教务 EAS（学期 / 课表 / 成绩 / 考试） | ✅ | `crates/zzu-cas/src/eas.rs` | 响应信封与解析单测（9 项） |
+| 空教室（可选条件 + 分页 + 全量并发抓取） | ✅ | `crates/zzu-cas/src/classroom.rs` | 分页解析 / 座位串化 / 时钟归一等单测（6 项） |
 | 培养方案（按类别并发 + 模块树） | ✅ | `crates/zzu-cas/src/plan.rs` | 模块树 / 学分 / 状态归一等单测（4 项） |
-| 邮箱（Coremail JSON，未读 / 收件箱 / 网页入口 / 正文 / 附件下载） | ✅ | `crates/zzu-cas/src/mail.rs` | 会话换票 / 信封 / 摘要 / 读信 / 附件切片解码单测（8 项）；真号下载 jpg + 两个 zip 校验通过 |
-| 图书馆 / 预约 / 请假等 SSO 跳转 | ✅ | `crates/zzu-cas/src/sso.rs` | 跳转地址拼装单测（3 项） |
-| 桌面端空教室 / 培养方案 / 邮箱 / 服务面板 | ✅ | `src-tauri/src/app.rs`、`ui` | 编译 + `cargo check -p zzu-campus-desktop` |
+| 邮箱（Coremail JSON，未读 / 收件箱 / 网页入口 / 正文 / 附件下载 / 发信） | ✅ | `crates/zzu-cas/src/mail.rs` | 会话换票 / 信封 / 摘要 / 读信 / 附件切片解码 / 发信回执单测（12 项）；真号下载 jpg + 两个 zip 校验通过 |
+| 图书馆 / 预约 / 请假等 SSO 跳转 | ✅ | `crates/zzu-cas/src/sso.rs` | 跳转地址拼装单测（4 项） |
+| 图书馆借阅历史与统计（uaslib 票据 → findlib 会话） | ✅ | `crates/zzu-cas/src/library.rs` | 登录跳转 / 页面解析 / 统计单测（7 项）；真号实跑 |
+| 桌面端空教室 / 培养方案 / 成绩单 / 邮箱 / 借阅 / 服务 / 在线设备面板 | ✅ | `src-tauri/src/app.rs`、`ui` | 编译 + `cargo check -p zzu-campus-desktop` |
 | 成绩单（按学期归并 + 绩点排名） | ✅ | `crates/zzu-cas/src/transcript.rs` | 归并 / 未评教屏蔽 / 重修去重 / 排名校验单测（4 项） |
 | 教务页面跳转（学业预警、学籍、校历等 10 项） | ✅ | `crates/zzu-cas/src/sso.rs` | 标识往返与地址拼装单测（2 项） |
 | 课表导出日历（RRULE + EXDATE + 时区） | ✅ | `crates/zzu-cas/src/calendar.rs` | 合并 / 断周 / 折行 / 转义单测（4 项） |
@@ -221,6 +243,6 @@
 - 会话确认与数据接口：`GET /clcnsearch/primo/counters?lang=zh_CN`、`POST /clcnsearch/primo/listUserLoanhistory`（form `accountid/pageNo/pageSize/starttime/endtime`）、`POST /clcnsearch/primo/loanHistoryTime`；未登录一律 `{"code":-1,"msg":"系统异常","data":null}`。
 - 错误码表（登录页 `ERROR_MESSAGES`）：201 用户名或密码错误、202 禁用、203 锁定、204 密码过期、205 内部异常、206 登录类型不匹配、208 三分钟内错误过多、209 调用学校 API 异常。
 
-**为什么停在教务只读接口**：空教室（分页并发 + 楼栋/房型筛选）与培养方案、邮箱各自是一个独立大模块（libzzu 对应源码合计 >250KB），且解析强依赖真实响应样本；在没有可用账号的前提下无法做端到端验证，只做 stub 单测的收益低于风险。这些留作后续独立迭代。
+**空教室 / 培养方案 / 邮箱已落地**：三者当初被判定为「独立大模块、无账号无法验证」而搁置，2026-12 用真实账号跑通后已补齐（见 §7）。剩下的只有学业预警与学籍——教务只在单页应用里提供，`eas apps` / `eas app-url` 生成免登录入口交给浏览器。
 
-**已知未验证项**：所有网络协议实现均按 libzzu 源码规格 + 本地 stub server 单测验证，**未用真实账号对线上服务跑通**。首次用真实账号验证时优先看 `crates/zzu-cas/src/ecard.rs` 的字段映射（尤其 `energy_account` 的 `unitPrice` / `electricityBalance` 在不同房间类型下可能缺失）。
+**验证状态**：截至 2026-12-13，真实账号已跑通校园网登录 / 在线终端 / CAS 登录（含短信 MFA）/ 课表 / 成绩 / 成绩单 / 空教室 / 培养方案 / 邮箱读信与附件下载 / 图书馆借阅。仍未用真号验证的：电费充值（真实扣款）、`mail send` 真实投递、图书馆续借与预约。首次验证电控时优先看 `crates/zzu-cas/src/ecard.rs` 的字段映射（尤其 `energy_account` 的 `unitPrice` / `electricityBalance` 在不同房间类型下可能缺失）。

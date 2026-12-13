@@ -17,6 +17,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 认证过期，重新登录（需用户提供账号密码） | `zzu-campus login` | 否 |
 | 注销当前终端的在线会话（换号 / 断开） | `zzu-campus logout --json` | 否（有副作用） |
 | 查这个账号有几台设备在线 / 哪台占着名额 | `zzu-campus devices --account <学号> --json` | 否 |
+| 只查本机当前会话 | `zzu-campus devices --ip <本机IP> --json` | 是 |
 | 想知道当前门户地址（排查用） | `zzu-campus discover --json` | 是 |
 | 列出运营商选项（移动 / 联通 / 电信） | `zzu-campus isps --json` | 是 |
 | 统一身份认证登录（教务/校园卡/邮箱的前置总开关） | `zzu-campus ac login --account <账号>` | 否 |
@@ -120,6 +121,12 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `library stats`：借阅统计（`loanHistoryTime` 原样返回）。
 
 注意：uaslib 的本地登录只对图书馆自建账号开放，用学号直连登录页会被拒（`errorCode=206`，登录类型不匹配），必须走上面的令牌链路。
+
+## 门户与 AC
+
+郑大校内有多台认证设备（AC），各自维护自己网段的在线会话表：`172.16.0.114`（portal0）管 `10.166.x`，`172.16.4.14`（portal1）管 `10.172.x`。`devices` 会遍历所有可达 AC 并合并，但**跨网段的终端只有在该网段的机器上才查得到**——从 A 网段查 B 的 AC 会得到 `获取用户在线信息数据为空`。回答「几台在线」时要说清楚这一点，不要把某个 AC 的条数当成账号总数。
+
+`/drcom/chkstatus` 的 `olno` 只统计本机 IP，不是设备总数。
 
 ## 结构化输出约定
 
