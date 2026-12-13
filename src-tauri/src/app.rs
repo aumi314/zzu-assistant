@@ -5,7 +5,7 @@ use std::{
         Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -68,6 +68,8 @@ struct AppState {
     ecard: Mutex<Option<zzu_cas::EcardClient>>,
     /// 已签发但尚未兑换的资金写操作票据。
     pending_writes: Mutex<std::collections::HashMap<String, PendingWrite>>,
+    /// 读命令的数据域快照缓存。
+    cache: crate::cache::DataCache,
 }
 
 impl AppState {
@@ -102,6 +104,7 @@ impl AppState {
                 .unwrap_or_else(|_| "00000000000000000000000000000000".to_owned()),
             ecard: Mutex::new(None),
             pending_writes: Mutex::new(std::collections::HashMap::new()),
+            cache: crate::cache::DataCache::new(),
         })
     }
 
@@ -494,6 +497,62 @@ fn cas_snapshot(logged_in: bool, detail: Option<String>) -> CasSnapshot {
     }
 }
 
+/// 读命令的缓存包装：先读未过期快照，抓取失败时回退到旧快照，免得断网整块白掉。
+/// `force` 为真时强制刷新并覆盖快照。
+async fn cached_json<F, Fut>(
+    app: &AppHandle,
+    key: String,
+    ttl_secs: u64,
+    force: bool,
+    fetch: F,
+) -> Result<serde_json::Value, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<serde_json::Value, String>>,
+{
+    let state = app.state::<AppState>();
+    if !force && let Some(value) = state.cache.fresh(&key, Duration::from_secs(ttl_secs)) {
+        return Ok(value);
+    }
+    match fetch().await {
+        Ok(value) => {
+            state.cache.put(&key, value.clone());
+            Ok(value)
+        }
+        Err(error) => state.cache.stale(&key).ok_or_else(|| grade_error(&error)),
+    }
+}
+
+/// 把读命令的底层错误归成「网络不通 / 登录态过期 / 其它」三类，并附上可操作提示。
+/// 只改写给用户看的文案，不动原始错误内容。
+fn grade_error(error: &str) -> String {
+    let lower = error.to_ascii_lowercase();
+    let network = lower.contains("error sending request")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("connection")
+        || lower.contains("dns error")
+        || error.contains("网络请求失败");
+    if network {
+        return format!("网络请求失败，请确认已连上校园网后重试。（{error}）");
+    }
+    let auth = lower.contains("unauthorized")
+        || lower.contains("token expired")
+        || error.contains("userToken")
+        || error.contains("登录")
+        || error.contains("未授权");
+    if auth {
+        return format!("登录状态可能已过期，请到「统一认证」页重新登录。（{error}）");
+    }
+    error.to_owned()
+}
+
+/// 各数据域最近一次成功抓取的时间（Unix 秒），供界面显示数据新鲜度。
+#[tauri::command]
+fn cache_stamps(app: AppHandle) -> std::collections::HashMap<String, u64> {
+    app.state::<AppState>().cache.stamps()
+}
+
 /// 从已保存的凭据库取账号密码构建（或复用）CAS 客户端。未保存凭据时报错。
 async fn ensure_cas(app: &AppHandle) -> Result<CasClient, String> {
     let state = app.state::<AppState>();
@@ -539,6 +598,7 @@ async fn cas_login(
                 let _ = blocking(move || storage::save_cas_tokens(&tokens)).await;
             }
             let info = client.user_info().await.ok();
+            state.cache.invalidate();
             Ok(CasSnapshot {
                 logged_in: true,
                 detail: Some("统一身份认证登录成功。".to_owned()),
@@ -640,6 +700,7 @@ async fn cas_logout(app: AppHandle) -> Result<CasSnapshot, String> {
     *state.cas.lock().expect("cas lock") = None;
     // 校园卡客户端共享 CAS 会话，一并失效。
     *state.ecard.lock().expect("ecard lock") = None;
+    state.cache.invalidate();
     Ok(cas_snapshot(false, Some("已退出统一身份认证。".to_owned())))
 }
 
@@ -670,10 +731,20 @@ async fn ensure_ecard(app: &AppHandle) -> Result<zzu_cas::EcardClient, String> {
 
 /// 查询校园卡余额（元）。
 #[tauri::command]
-async fn ecard_balance(app: AppHandle) -> Result<EcardBalance, String> {
-    let client = ensure_ecard(&app).await?;
-    let balance = client.balance().await.map_err(|e| e.to_string())?;
-    Ok(EcardBalance { balance })
+async fn ecard_balance(app: AppHandle, force: Option<bool>) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    cached_json(
+        &app,
+        "ecard.balance".to_owned(),
+        120,
+        force.unwrap_or(false),
+        move || async move {
+            let client = ensure_ecard(&handle).await?;
+            let balance = client.balance().await.map_err(|e| e.to_string())?;
+            serde_json::to_value(EcardBalance { balance }).map_err(|e| e.to_string())
+        },
+    )
+    .await
 }
 
 /// 逐级检索电控位置目录。`parent` 为空串查区域，`area`/`area-building`/`area-building--level` 逐级下钻。
@@ -694,12 +765,19 @@ async fn ecard_locations(
 async fn ecard_energy(
     app: AppHandle,
     room: Option<String>,
-) -> Result<zzu_cas::EnergyAccount, String> {
-    let client = ensure_ecard(&app).await?;
-    client
-        .energy_account(room.as_deref())
-        .await
-        .map_err(|e| e.to_string())
+    force: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    let key = format!("ecard.energy.{room:?}");
+    cached_json(&app, key, 120, force.unwrap_or(false), move || async move {
+        let client = ensure_ecard(&handle).await?;
+        let value = client
+            .energy_account(room.as_deref())
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(value).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 写操作二次确认票据的有效期（秒）。
@@ -945,9 +1023,20 @@ async fn ensure_eas(app: &AppHandle) -> Result<zzu_cas::EasClient, String> {
 
 /// 列出可见学期（最新在前）。
 #[tauri::command]
-async fn eas_semesters(app: AppHandle) -> Result<Vec<zzu_cas::Semester>, String> {
-    let client = ensure_eas(&app).await?;
-    client.semesters().await.map_err(|e| e.to_string())
+async fn eas_semesters(app: AppHandle, force: Option<bool>) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    cached_json(
+        &app,
+        "eas.semesters".to_owned(),
+        3600,
+        force.unwrap_or(false),
+        move || async move {
+            let client = ensure_eas(&handle).await?;
+            let value = client.semesters().await.map_err(|e| e.to_string())?;
+            serde_json::to_value(value).map_err(|e| e.to_string())
+        },
+    )
+    .await
 }
 
 /// 查询课表；`semester` 省略时取当前学期，`week` 省略时不按周过滤。
@@ -957,16 +1046,22 @@ async fn eas_timetable(
     semester: Option<i64>,
     week: Option<u32>,
     experiments: Option<bool>,
-) -> Result<Vec<zzu_cas::CourseSession>, String> {
-    let client = ensure_eas(&app).await?;
-    let mut sessions = client
-        .timetable(semester, experiments.unwrap_or(false))
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(week) = week {
-        sessions.retain(|session| session.week_index == Some(week));
-    }
-    Ok(sessions)
+    force: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    let key = format!("eas.timetable.{semester:?}.{week:?}.{experiments:?}");
+    cached_json(&app, key, 600, force.unwrap_or(false), move || async move {
+        let client = ensure_eas(&handle).await?;
+        let mut sessions = client
+            .timetable(semester, experiments.unwrap_or(false))
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(week) = week {
+            sessions.retain(|session| session.week_index == Some(week));
+        }
+        serde_json::to_value(sessions).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 查询成绩；`semester` 为学期名称关键词过滤。
@@ -974,25 +1069,42 @@ async fn eas_timetable(
 async fn eas_grades(
     app: AppHandle,
     semester: Option<String>,
-) -> Result<Vec<zzu_cas::GradeEntry>, String> {
-    let client = ensure_eas(&app).await?;
-    let mut grades = client.grades().await.map_err(|e| e.to_string())?;
-    if let Some(keyword) = semester.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
-        grades.retain(|grade| {
-            grade
-                .semester
-                .as_deref()
-                .is_some_and(|name| name.contains(keyword))
-        });
-    }
-    Ok(grades)
+    force: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    let key = format!("eas.grades.{semester:?}");
+    cached_json(&app, key, 900, force.unwrap_or(false), move || async move {
+        let client = ensure_eas(&handle).await?;
+        let mut grades = client.grades().await.map_err(|e| e.to_string())?;
+        if let Some(keyword) = semester.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+            grades.retain(|grade| {
+                grade
+                    .semester
+                    .as_deref()
+                    .is_some_and(|name| name.contains(keyword))
+            });
+        }
+        serde_json::to_value(grades).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 查询待考安排。
 #[tauri::command]
-async fn eas_exams(app: AppHandle) -> Result<Vec<zzu_cas::ExamEntry>, String> {
-    let client = ensure_eas(&app).await?;
-    client.exams().await.map_err(|e| e.to_string())
+async fn eas_exams(app: AppHandle, force: Option<bool>) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    cached_json(
+        &app,
+        "eas.exams".to_owned(),
+        900,
+        force.unwrap_or(false),
+        move || async move {
+            let client = ensure_eas(&handle).await?;
+            let value = client.exams().await.map_err(|e| e.to_string())?;
+            serde_json::to_value(value).map_err(|e| e.to_string())
+        },
+    )
+    .await
 }
 
 // ===================== 空教室 / 培养方案 =====================
@@ -1070,9 +1182,23 @@ async fn eas_classrooms(
 
 /// 培养方案完成情况（按培养类别展开）。
 #[tauri::command]
-async fn eas_plan(app: AppHandle) -> Result<Vec<zzu_cas::ProgramCompletion>, String> {
-    let client = ensure_eas(&app).await?;
-    client.program_completion().await.map_err(|e| e.to_string())
+async fn eas_plan(app: AppHandle, force: Option<bool>) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    cached_json(
+        &app,
+        "eas.plan".to_owned(),
+        3600,
+        force.unwrap_or(false),
+        move || async move {
+            let client = ensure_eas(&handle).await?;
+            let value = client
+                .program_completion()
+                .await
+                .map_err(|e| e.to_string())?;
+            serde_json::to_value(value).map_err(|e| e.to_string())
+        },
+    )
+    .await
 }
 
 /// 完整成绩单：按学期归并的成绩、累计绩点与专业年级排名。
@@ -1153,9 +1279,20 @@ async fn ensure_mail(app: &AppHandle) -> Result<zzu_cas::MailClient, String> {
 
 /// 收件箱未读数。
 #[tauri::command]
-async fn mail_unread(app: AppHandle) -> Result<u32, String> {
-    let client = ensure_mail(&app).await?;
-    client.unread_count().await.map_err(|e| e.to_string())
+async fn mail_unread(app: AppHandle, force: Option<bool>) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    cached_json(
+        &app,
+        "mail.unread".to_owned(),
+        30,
+        force.unwrap_or(false),
+        move || async move {
+            let client = ensure_mail(&handle).await?;
+            let value = client.unread_count().await.map_err(|e| e.to_string())?;
+            serde_json::to_value(value).map_err(|e| e.to_string())
+        },
+    )
+    .await
 }
 
 /// 收件箱摘要（按到达时间倒序）。
@@ -1164,12 +1301,19 @@ async fn mail_messages(
     app: AppHandle,
     page: Option<u32>,
     size: Option<u32>,
-) -> Result<zzu_cas::MailMessagePage, String> {
-    let client = ensure_mail(&app).await?;
-    client
-        .messages(page.unwrap_or(1), size)
-        .await
-        .map_err(|e| e.to_string())
+    force: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    let key = format!("mail.messages.{page:?}.{size:?}");
+    cached_json(&app, key, 30, force.unwrap_or(false), move || async move {
+        let client = ensure_mail(&handle).await?;
+        let value = client
+            .messages(page.unwrap_or(1), size)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(value).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 网页版邮箱免登录入口（含会话凭据）。
@@ -1203,19 +1347,36 @@ async fn library_borrow(
     app: AppHandle,
     page: Option<u32>,
     size: Option<u32>,
-) -> Result<zzu_cas::LoanHistoryPage, String> {
-    let library = ensure_library(&app).await?;
-    library
-        .borrow_history(page.unwrap_or(1), size)
-        .await
-        .map_err(|e| e.to_string())
+    force: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    let key = format!("library.borrow.{page:?}.{size:?}");
+    cached_json(&app, key, 300, force.unwrap_or(false), move || async move {
+        let library = ensure_library(&handle).await?;
+        let value = library
+            .borrow_history(page.unwrap_or(1), size)
+            .await
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(value).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// 借阅统计。
 #[tauri::command]
-async fn library_stats(app: AppHandle) -> Result<serde_json::Value, String> {
-    let library = ensure_library(&app).await?;
-    library.loan_stats().await.map_err(|e| e.to_string())
+async fn library_stats(app: AppHandle, force: Option<bool>) -> Result<serde_json::Value, String> {
+    let handle = app.clone();
+    cached_json(
+        &app,
+        "library.stats".to_owned(),
+        300,
+        force.unwrap_or(false),
+        move || async move {
+            let library = ensure_library(&handle).await?;
+            library.loan_stats().await.map_err(|e| e.to_string())
+        },
+    )
+    .await
 }
 
 /// 读取单封邮件正文与附件列表。
@@ -1486,6 +1647,7 @@ pub fn run() {
             mail_download,
             library_borrow,
             library_stats,
+            cache_stamps,
             service_list,
             service_link,
             eas_app_list,
@@ -1521,4 +1683,28 @@ pub fn run() {
             show(_handle);
         }
     });
+}
+
+#[cfg(test)]
+mod grade_tests {
+    use super::grade_error;
+
+    #[test]
+    fn network_errors_get_retry_hint() {
+        let message =
+            grade_error("网络请求失败：error sending request for url (https://jwxt.zzu.edu.cn/x)");
+        assert!(message.starts_with("网络请求失败"));
+        assert!(message.contains("校园网"));
+    }
+
+    #[test]
+    fn auth_errors_get_relogin_hint() {
+        let message = grade_error("TokenExpired: userToken 已失效");
+        assert!(message.contains("重新登录"));
+    }
+
+    #[test]
+    fn other_errors_pass_through() {
+        assert_eq!(grade_error("数据格式不对"), "数据格式不对");
+    }
 }

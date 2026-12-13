@@ -632,7 +632,7 @@
 
   elements.ecardBalance.addEventListener('click', () => {
     elements.ecardBalanceValue.textContent = '查询中…';
-    invoke('ecard_balance')
+    invoke('ecard_balance', { force: true })
       .then((data) => {
         elements.ecardBalanceValue.textContent = `卡余额：${data.balance} 元`;
       })
@@ -1203,7 +1203,7 @@
 
   elements.easLoadExams.addEventListener('click', () => {
     setHint(elements.easExamsFeedback, '查询中…');
-    withOperation(() => invoke('eas_exams'), { reportToMain: false })
+    withOperation(() => invoke('eas_exams', { force: true }), { reportToMain: false })
       .then((exams) => {
         renderExams(exams);
         setHint(
@@ -1486,7 +1486,7 @@
     }
     setHint(elements.libraryFeedback, '正在读取借阅统计…');
     try {
-      const stats = await invoke('library_stats');
+      const stats = await invoke('library_stats', { force: true });
       elements.libraryStatsView.hidden = false;
       elements.libraryStatsView.textContent = JSON.stringify(stats, null, 2);
       setHint(elements.libraryFeedback, '统计已更新', 'success');
@@ -1496,7 +1496,7 @@
   }
 
   function refreshMailUnread() {
-    withOperation(() => invoke('mail_unread'), { reportToMain: false })
+    withOperation(() => invoke('mail_unread', { force: true }), { reportToMain: false })
       .then((count) => setHint(elements.mailUnreadValue, `未读 ${count} 封`))
       .catch((error) => setHint(elements.mailUnreadValue, readErrorMessage(error), 'error'));
   }

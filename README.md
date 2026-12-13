@@ -123,6 +123,20 @@ $ zzu-campus isps --json
 
 仓库提供 [`skills/zzu-campus/SKILL.md`](skills/zzu-campus/SKILL.md)，把上述命令封装成可直接挂载给 Claude Code / Codex 的技能，模型据此知道何时、如何调用 `zzu-campus`。参照抖音 `douyin-open-cli`、飞书 `lark-cli` 的做法：**CLI 全 JSON 返回 + 配套 Skill**，模型零适配即可读取与编排。
 
+## 桌面端的快照缓存与错误分级
+
+桌面端每个页面都直接打远端接口，网络一抖整块就白。现在读命令统一走一层快照缓存
+（`src-tauri/src/cache.rs`）：同一登录会话内按数据域短期复用（未读 30 秒、成绩
+15 分钟、课表 10 分钟、学期/培养方案 1 小时），抓取失败时回退到上一次成功快照，
+所以断网时仍能看到上一次的数据；换账号或退出登录会立刻作废全部快照
+（`DataCache::invalidate`）。手动点「刷新」时不走缓存（前端传 `force: true`）。
+
+失败提示也做了分级（`grade_error`）：网络类错误提示「确认已连上校园网后重试」，
+登录态类错误提示「到『统一认证』页重新登录」，其它错误原样透传，不再把
+`error sending request for url (...)` 这种原文直接甩给用户。
+
+`cache_stamps` 命令返回每个数据域最近一次成功抓取的时间戳，界面可用它显示数据新鲜度。
+
 ## MCP 服务器（给 AI Agent 直接调用）
 
 `crates/zzu-mcp` 提供 stdio MCP 服务器，把上面的能力注册成 14 个只读工具：`zzu_status`、`zzu_devices`、`zzu_eas_semesters`、`zzu_eas_timetable`、`zzu_eas_grades`、`zzu_eas_exams`、`zzu_eas_classrooms`、`zzu_eas_plan`、`zzu_card_balance`、`zzu_card_energy`、`zzu_mail_unread`、`zzu_mail_list`、`zzu_library_borrow`、`zzu_sso_list`。Claude Code / Codex 这类客户端不必拼命令行，直接调用工具即可。
