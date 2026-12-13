@@ -173,7 +173,7 @@ systemctl --user enable --now zzu-campus.service
 使用 Rust 1.94 或更新版本。桌面端需要相应平台的 Tauri 2 构建工具和系统依赖，Linux 另需 `libdbus-1-dev`。界面是静态 HTML、CSS 和 JavaScript，无需前端打包。
 
 ```sh
-cargo test -p zzu-campus -p zzu-campus-cli -p zzu-cas
+cargo test -p zzu-campus -p zzu-campus-cli -p zzu-cas -p zzu-campus-mcp
 cargo run -p zzu-campus-cli -- status --json
 cargo run -p zzu-campus-desktop
 cargo tauri build
@@ -184,6 +184,7 @@ cargo tauri build
 - `crates/campus`（`zzu-campus`）：校园网协议核心，分 `portal`（门户探测与 `a41.js` 解析）、`crypto`（XOR 查询编码）、`session`（重定向会话解析）、`client`（探测/登录/下线/运营商/在线终端）、`self_service`（`/Self` 自助服务，郑大未部署该路由，保留备将来）。
 - `crates/zzu-cas`：郑州大学统一身份认证（CAS）客户端 —— RSA 加密登录、短信多因素认证（MFA）、设备信任、令牌管理与个人信息；`ecard`（校园卡余额、楼栋房间树、电量、账单、校园码、电费充值）、`eas` + `classroom` + `plan`（学期、课表、成绩、考试、空教室、培养方案、成绩单渲染）、`mail`（Coremail 未读、列表、读信、附件、发信）、`library`（uaslib 票据与 findlib 会话、借阅历史与统计）、`sso`（九类业务系统免登录地址）、`cashier`（网页充值下单、收银台渠道与支付动作）、`crypto`（SM2/SM4 报文加密）。
 - `crates/cli`（`zzu-campus-cli`）：`zzu-campus` 命令行，含 `--json` 与语义化退出码；`ac`、`card`、`eas`、`mail`、`library`、`sso`、`devices` 子命令对接统一身份认证、校园卡、教务、邮箱、图书馆与门户在线会话。
+- `crates/zzu-mcp`（`zzu-campus-mcp`）：stdio MCP 服务器，把手写 JSON-RPC 2.0 的 `initialize` / `ping` / `tools/list` / `tools/call` 暴露给 AI Agent；14 个只读工具，复用 CLI 的会话存档，不注册任何扣款或发信操作。
 - `src-tauri`：Tauri 2 桌面端（托盘、自动重连、开机自启，以及运营商、在线设备、统一认证、校园卡、教务、空教室、培养方案、成绩单、邮箱、借阅、服务共十二个面板）与静态 UI。
 - `third_party/libzzu`：上游 [Illustar0/libzzu](https://github.com/Illustar0/libzzu) 的只读源码快照（MIT OR Apache-2.0，`v0.8.1` / `2f9428b`），仅作协议参照，已从工作区排除、不参与构建；详见 [`third_party/libzzu/VENDOR.md`](third_party/libzzu/VENDOR.md)。
 
