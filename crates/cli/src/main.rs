@@ -815,7 +815,7 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
                     let path = out.unwrap_or_else(|| {
                         PathBuf::from(format!("avatar.{}", portrait.extension()))
                     });
-                    fs::write(&path, &portrait.bytes)?;
+                    std::fs::write(&path, &portrait.bytes)?;
                     if json {
                         println!(
                             "{}",
