@@ -462,6 +462,8 @@ sealed interface PlatformFeature<out T : Any> {
 | 测试（68 文件 8986 行） | **2 全文 + 7 抽样 + 54 未读 ≈ 6% 正文** | 54 个全部打开（40 个 ≤150 行读全文，14 个 ≥150 行按 `@Test` + 断言行提取） | 68/68 |
 | `concurrency/`（5）+ `di/`（1） | 全文 | — | 6/6 |
 
+> 第三轮已把这里列出的所有缺口补完（40 个 UI 大文件、14 个大测试、12 个 Swift 与全部构建脚本均逐行读完），覆盖账本见 §15，更正见 §16，运行验证见 §18。本节保留为过程记录。
+
 **结论**：第一版是「抽样 + 推断」，不是「通读」。第二版把 293 个文件全部打开过，但仍有约 40 个 UI 大文件属于「按段落抽样」，因此凡是从这些文件得出的结论，在 §13 里单独降级标注。数字类结论（文件数、行数、用例数、断言数）都有 `find`/`wc`/`grep -c` 支撑，可复核。
 
 ## 13. 更正表（第一版被证伪或需降级的结论）
@@ -517,3 +519,135 @@ sealed interface PlatformFeature<out T : Any> {
 ---
 
 *本报告基于 2026-12-13 的仓库快照；上游仍在演进，引用行号可能漂移，以函数名为准。*
+
+## 15. 全量台账（第三轮：307 个源文件逐个打开）
+
+`docs/teishucan-file-ledger.md` 是从 `find` + `wc -l` 机械生成的逐文件清单，共 **307 个源文件 / 48,445 行**：
+
+| 源集 | 文件 | 行数 |
+|---|---:|---:|
+| `composeApp/src` | 288 | 44,808 |
+| `androidApp/src` | 2 | 141 |
+| `desktopApp/src` | 1 | 3 |
+| `buildSrc/src` | 1 | 102 |
+| `baselineprofile/src` | 1 | 24 |
+| `iosApp/**/*.swift` | 12 | 3,305 |
+| `.swiftpm-locks/**/Package.swift` | 2 | 62 |
+
+第三轮的分工与口径：
+
+| 切片 | 覆盖 | 读法 |
+|---|---|---|
+| s4-ui | 40 个大文件（此前只抽样） | `cat -n` 全文 |
+| s5-quality | 14 个大测试文件 + `iosTest`/`jvmTest`/`androidHostTest` 全部 | 逐行 |
+| s6-swift | 12 个 Swift + `project.pbxproj` + 脚本 + `baselineprofile` + `buildSrc` + Gradle + `fallout` + workflows | 逐行 |
+| s7-trace | 跨层追踪 + 死代码 + 并发审计 | 命令 + 行号证据 |
+| lead | `commonMain/platform` 12 个、`domain` 8 个、`data` 1 个 | 逐行 |
+
+口径修正：Swift 是 **12 个 / 3,305 行**（`iosApp` 内），不是 14 个 / 3,449 行；多出的 2 个是 `.swiftpm-locks` 下的 Kotlin 生成副本。`iosApp/KotlinMultiplatformLinkedPackage` 的 `.m`/`.h`/`module.modulemap` 三个文件**全是 0 字节**。
+
+## 16. 第三轮更正表
+
+| # | 此前的说法 | 实际 | 证据 |
+|---|---|---|---|
+| 1 | 提醒默认提前 45 分钟 | **30 分钟**，`imminent` 15 分钟 | `domain/ClassReminder.kt:12,15` |
+| 2 | 空教室分页去重「后者覆盖」 | 保**先到者**（`A102-dup` 被丢弃） | `data/ClassroomRepositoryLogicTest.kt:183-193` |
+| 3 | 自动刷新按 `isStale` 去重 | 去重依据是 `isRefreshing`：卡已新鲜时第二次 `refreshIfStale` 直接不发 | `data/RefreshSourceTest.kt:121-129` |
+| 4 | 「`matchesClassroomQuery` 是筛选入口」 | 生产代码**零引用**，只在测试里活着；`compareNatural` 同样 | `domain/Classroom.kt:204,345`；`grep` 生产侧仅 1 处定义 |
+| 5 | 推测存在 `TODO`/`GlobalScope`/`!!` 等技术债 | 全仓 `TODO|FIXME`、`GlobalScope`、`!!`、`runBlocking`、`Thread.sleep` **全部为零** | `grep` 计数 0 |
+| 6 | 第三轮 s7 报「安装权限无前置校验」 | **该报告本身错了**：`installUpdateApk` 在 `canRequestPackageInstalls()` 为 false 时跳 `ACTION_MANAGE_UNKNOWN_APP_SOURCES` 并返回 `PermissionRequired` | `androidMain/platform/AndroidApkInstaller.kt:62-75`；`AndroidManifest.xml:18` |
+| 7 | 「字符串资源都被引用」 | 5 个键未被 `Res.string.*` 引用：4 个是 Android 侧 `R.string` 的重复副本，`theme_mode_system` 真未用；`values-zh` 另缺 12 键 | `values/strings.xml` 509 键 / `values-zh` 497 键 |
+| 8 | 「日历同步失败会回滚」 | **无事务无回滚**：`deleteTermEvents` 成功后 `insertTermLessons` 抛错 → 该学期事件已消失、指纹未更新 | `AndroidSystemCalendarGateway.kt:140-142`；`TimetableCalendarRepository.kt:67-72` |
+| 9 | 「测试覆盖三平台钥匙串」 | `MacKeychainItemTest` 用 `Assume.assumeTrue(Platform == MacOS)`，**Linux/Windows CI 整类静默跳过** | `jvmTest/.../MacKeychainItemTest.kt:24` |
+| 10 | 「widget 布局有精确断言」 | 字号阈值只取两侧样本（127.7/162/196dp），改阈值测试仍绿；`lessonRowsThatFit` 在大字号下只断言 `< 3` | `androidHostTest/.../NextClassWidgetTest.kt`、`TodayClassesWidgetTest.kt` |
+| 11 | 「Xcode 构建可复现」 | 仓库**没有任何 `.xcscheme`**，`-scheme iosApp` 靠 Xcode 现场自动生成 | `find iosApp -name '*.xcscheme'` 为空；`Build.Ios.cs:222,235` |
+| 12 | 「widget 与 App 同一套渲染」 | `#available(iOS 17.0, *)` 在 macOS 恒 false，macOS appex 永远走旧背景/固定内距 | `WidgetTheme.swift:198-231`；`build.sh:22-25` |
+| 13 | 「Firebase 版本单点」 | 三个真值：`libs.versions.toml:27`、`KotlinMultiplatformLinkedPackage/Package.swift:18`、`.swiftpm-locks/.../Package.swift:18` | 三处各自独立 |
+| 14 | 「widget target 与 App 共享链接配置」 | widget target 没有 `FRAMEWORK_SEARCH_PATHS` / `-framework ComposeApp`；测试 target 部署版本 17.0 而 App 是 16.0 | `project.pbxproj:398-416,484,571-606` |
+| 15 | 「版本号只在 Gradle」 | Kotlin `ProjectVersioning` 与 C# `Build.cs` 两套 `1000 + commitCount` 必须一致，另有 `ORG_GRADLE_PROJECT_*` 与 `TEISHUCAN_VERSION_*` 两条环境变量通道 | `ProjectVersioning.kt:28-39`；`Build.cs:78-87`；`Build.Ios.cs:116-125` |
+
+## 17. 第三轮新增机制
+
+### 17.1 数据与并发
+
+1. **刷新去重是「在途」而不是「新鲜」**：`RefreshSource` 用 `isRefreshing` 挡重复调用，所以「数据已新鲜但上次请求未回」时第二次调用不会发请求，也不会等——调用方拿到的是立即返回（`data/RefreshSourceTest.kt:121-129` 用 `mailCalls == 1` 钉死）。
+2. **刷新版本号丢弃乱序结果**：`SnapshotStore.nextRefreshVersion()` 取号 → 请求 → `update(owner, version, transform)` 时比对，旧版本结果直接丢（`data/SnapshotStore.kt:88,94`）。
+3. **电量缓存带完整性判定**：`isStaleAt(now, maxAge) { energy -> roomIds.all { it in energy } }`——缺房间就算过期，避免「部分电表数据」被当完整快照（`data/ElectricityRepository.kt:75-78`）。
+4. **日历同步的幂等边界**：`deleteTermEvents` + 重新插入 ⇒ 重跑收敛；但分批 `applyBatch`（`chunk.size * 2` 个操作）**跨批不原子**，中途失败留下半写状态，靠指纹未更新触发下次重做（`AndroidSystemCalendarGateway.kt:338-369`）。
+
+### 17.2 UI 量化参数（此前只写「有动画」）
+
+5. **课表卡片堆叠按「距最前层数」取色**，不按绝对层号，整堆前移时颜色不错位；50% 处同时切 zIndex/圆角/透明度（`ui/component/Timetable.kt:404,410,712`）。
+6. **冲突详情形变是两段交叉**：淡出 0→0.2、淡入 0.15→0.45，目标帧由 `ConflictLayoutKey` 查表（`ui/timetable/EntryDetailSheet.kt:322-328,251-262`）。
+7. **拖拽排序只放大 1.02 倍**，靠位移表达拖起；边缘自动滚动速度随越界深度在 4–22 之间插值，触发区 72dp（`ui/classrooms/ClassroomBuildingEditorSheet.kt:76-79`）。
+8. **分页区间是硬编码的 1970–2169**（`TotalClassroomPagerDays`），不依赖「今天 ±N」，所以日期选择器行为与系统时钟无关（`ui/classrooms/ClassroomBrowser.kt:137-148`）。
+9. **搜索展开时整页 `alpha` 降权 + `clearAndSetSemantics {}`**，读屏只看到搜索层；收起即清空查询（`ui/classrooms/AvailableClassroomsPage.kt:119-127`）。
+10. **电量格式化先转整数再判小数位**（`×100` 后 `%10==0` 决定一位/两位），避免浮点尾数（`ui/component/EnergyFormat.kt:6-29`）。
+
+### 17.3 平台与构建
+
+11. **Swift 侧自己解析 Mach-O 找 App Group**：`LC_CODE_SIGNATURE` → `0xFADE7171` entitlements blob，用于 AltStore 重签后组名被改写；配套测试自带 thin/fat/decoy 二进制写入器（`WidgetSnapshot.swift:187-351`；`WidgetAgendaTests.swift:395-417`）。
+12. **Widget 时间线是「跃迁点预排」**：48h 内每个开始/结束/跨零点各一个 entry，policy `.after(nextReload)`，不靠 push（`WidgetParts.swift:37-51`；`WidgetAgenda.swift:213-243`）。
+13. **`stamp-bundle-version.sh` 会在 Xcode 脚本阶段反向调 `gradlew`**，因此 `ENABLE_USER_SCRIPT_SANDBOXING = NO` 是硬约束；而 `Compile Kotlin Framework` 阶段设了 `OVERRIDE_KOTLIN_BUILD_IDE_SUPPORTED=YES`，从 IDE 首次构建时两条路径会互相拆台（`stamp-bundle-version.sh:19-27`；`project.pbxproj:307-317,519`）。
+14. **macOS widget 用裸 `swiftc` 编同一批源码**：`-parse-as-library -application-extension -Xlinker -e _NSExtensionMain`，显式剔除锁屏 widget，只编本机架构（`desktopApp/packaging/macos/widgets/build.sh:17-25`）。
+15. **`PackageMacOs` 不依赖 `BuildMacOs`**，自己重跑一遍 `packageGraalvmDmg/Zip/mergeGraalvmUpdateYml`——CI 里是完整重跑而非增量复用（`fallout/Build.MacOs.cs:21-30`）。
+
+## 18. 运行面：在 Linux 上真跑了一次
+
+静态读到的结论有一个共同的弱点：没有一行代码被真正执行过。所以补了一次运行验证——不是为了证明这个 App 能用，而是为了证明「这套代码在 JVM 上确实编译得动、测试确实跑得通」，从而把静态结论钉在可执行的地面上。
+
+### 18.1 环境
+
+| 项 | 值 |
+|---|---|
+| 宿主 | WSL2 Ubuntu，Linux 6.18.33.2-microsoft-standard-WSL2，x86_64 |
+| JDK | 系统 21.0.13.1；Gradle 按 `gradle/gradle-daemon-jvm.properties` 自动拉取 **Adoptium 25** 到 `~/.gradle/jdks/eclipse_adoptium-25-amd64-linux.2` |
+| Gradle | 9.9.3（wrapper），`configuration-cache=true` |
+| 额外依赖 | `git-cliff 2.14.2`（配置期 `ProjectVersioning` 强制要求，缺了直接失败） |
+| Android SDK | **无** |
+
+### 18.2 命令与结果
+
+```bash
+./gradlew :composeApp:jvmTest --no-daemon
+# BUILD SUCCESSFUL in 20m 22s
+# 27 actionable tasks: 24 executed, 3 up-to-date
+# Configuration cache entry stored.
+```
+
+JUnit 结果聚合（`composeApp/build/test-results/jvmTest/*.xml`）：
+
+| 指标 | 值 |
+|---|---|
+| 测试类 | 57 |
+| 用例总数 | **332** |
+| 跳过 | 5 |
+| 失败 / 错误 | **0 / 0** |
+
+跳过的 5 个全部是 `com.illustar0.teishucan.platform.MacKeychainItemTest`（`read_missingItem_returnsNull`、`write_existingItem_replacesContent`、`delete_missingItem_succeeds`、`write_missingItem_canBeReadBack`、`delete_existingItem_removesIt`），原因正是 §14 提到的 `Assume.assumeTrue` 在非 macOS 上整类跳过——**这条静态结论被运行结果原样证实**。
+
+### 18.3 编译期暴露的东西
+
+| 现象 | 含义 |
+|---|---|
+| `Disabled Kotlin/Native Targets: iosArm64, iosSimulatorArm64`（cinterop `swiftPMImport` 在 `linux_x64` 不可处理） | iOS 侧在这台机器上连 klib 都产不出，iOS 结论只能来自静态阅读 |
+| `desktopApp/build.gradle.kts:143 currentOs is deprecated` | 桌面打包用的是已弃用 API，未来 Compose 版本会红 |
+| `TimetableRepository.kt:168` `compareAndSet` 返回值被丢弃；`ClassroomBuildingPreferences.kt:49` `getOrPut` 返回值被丢弃 | 两处「看起来在判断结果、其实没判断」的写法，编译器替我们标了出来 |
+| `AboutPage.kt:414-415` ScrollBar 实验 API | 升级 Compose 时会断 |
+
+### 18.4 这次运行能证明什么、不能证明什么
+
+**能证明**：`commonMain` + `jvmMain` + `commonTest` 在 Kotlin 2.4.21 / Compose 1.10 下自洽；332 个用例在真实 JVM 上全绿；配置缓存可用；`ProjectVersioning` 的 git-cliff 链路在干净 clone 上能跑通（前提是装了 git-cliff）。
+
+**不能证明**：Android 侧（无 SDK，`androidUnitTest` 未跑）、iOS 侧（无 macOS/Xcode）、桌面窗口的真实渲染（`jvmTest` 不启动 Compose UI）、任何网络行为（测试用 fake server）。也就是说，§3 的协议结论仍然只有静态依据。
+
+### 18.5 复现脚本
+
+```bash
+# 1) 装 git-cliff（配置期硬依赖）
+curl -sSL https://github.com/orhun/git-cliff/releases/download/v2.14.2/git-cliff-2.14.2-x86_64-unknown-linux-gnu.tar.gz \
+  | tar -xz -C /tmp && install -m755 /tmp/git-cliff-2.14.2/git-cliff ~/.local/bin/
+
+# 2) 跑 JVM 测试（首次约 20 分钟，之后走配置缓存约 1 分钟）
+cd /tmp/TeishuCan && ./gradlew :composeApp:jvmTest --no-daemon
+```
