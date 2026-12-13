@@ -34,6 +34,7 @@
     credentialBadge: document.getElementById('credential-badge'),
     operatorSuffix: document.getElementById('operator-suffix'),
     saveOperator: document.getElementById('save-operator'),
+    dataFreshness: document.getElementById('data-freshness'),
     refreshIsps: document.getElementById('refresh-isps'),
     operatorFeedback: document.getElementById('operator-feedback'),
     refreshDevices: document.getElementById('refresh-devices'),
@@ -261,6 +262,23 @@
   }
 
   /// 包一层「操作中」状态：成功返回数据，失败抛出错误交给调用方处理。
+  async function refreshFreshness() {
+    try {
+      const stamps = await invoke('cache_stamps');
+      const values = Object.values(stamps || {});
+      if (!values.length) {
+        elements.dataFreshness.textContent = '暂无缓存';
+        return;
+      }
+      const latest = Math.max(...values) * 1000;
+      elements.dataFreshness.textContent = new Date(latest).toLocaleTimeString('zh-CN', {
+        hour12: false,
+      });
+    } catch (error) {
+      // 新鲜度只是辅助信息，取不到就保持原值。
+    }
+  }
+
   function withOperation(run, options) {
     const reportToMain = !options || options.reportToMain !== false;
     operationPending = true;
@@ -271,6 +289,7 @@
       .then(run)
       .then((data) => {
         operationPending = false;
+        refreshFreshness();
         // 只有带 status 的返回值才是校园网状态快照，其余业务数据不覆盖主状态。
         if (data && typeof data === 'object' && typeof data.status === 'string') {
           applySnapshot(data);
