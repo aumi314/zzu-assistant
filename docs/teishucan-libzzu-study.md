@@ -296,3 +296,61 @@ GET {portal}/eportal/portal/online_list?callback=dr1005&user_account=<学号>
 ### 8.5 没有照搬的部分
 
 小组件、上课提醒、系统日历同步、自更新、课表伪装都属于「手机/桌面客户端产品层」，依赖各平台通知、日历、安装器权限；zzu-assistant 的桌面端是 Tauri，手机端尚未开工，这些等手机端立项时再按平台能力重做，协议侧不需要新接口。
+
+
+## 9. 应用层深挖（2026-12-13 第二轮）
+
+§8 只到「有什么功能」。这一节看**怎么组织这些功能**，因为那才是我们缺的：`commonMain` 152 个文件里，`ui/` 78 个、`data/` 25 个、`domain/` 22 个、`concurrency/` 5 个、`platform/` 12 个、`reminder/` 4 个、`widget/` 2 个；`commonTest` 55 个测试文件。
+
+### 9.1 会话与失败模型
+
+- `data/ZzuSession.kt` 把登录状态做成 `sealed interface SessionState`（`SignedOut` / `Restoring` / `SignedIn` / `RestoringFailed`），`clients: ZzuClients?` 由状态自己持有——没有登录就没有客户端，避免「拿着空令牌发请求」。
+- 失败按**场景**归因：`enum class CampusFeature { Account, Profile, Timetable, Classrooms, CampusCard, Electricity, Services }`，`CampusRequestException(feature, reason, cause)` 把「哪个功能失败」和「校园服务原话」一起带出来，界面只显示 `reason`。
+- 失败按**可恢复性**分级（`campusFailureSeverity`）：`Transport/Timeout/Http/Remote/NotFound` 与 `Authentication`（`UNKNOWN` 除外）、登录步骤里的 `InvalidInput` 记 `Warn`；`Decode/Crypto/Runtime/Panic/UnknownMethod` 与登录之外的 `InvalidInput` 记 `Error` 并单独上报。判据是「重试或改输入能不能恢复」。
+- 每次调用包一层 `logged("CAS login") { ... }`，日志里只有 `Started` 没有 `Finished` 就是卡在那一步——排查线上卡死很实用。
+
+### 9.2 三个刷新原语
+
+| 类 | 作用 | 关键点 |
+|---|---|---|
+| `RefreshTracker` | 单个数据源「正在刷新」 | 用**活跃计数**而不是布尔，重叠的自动刷新与手动刷新都结束才回 false |
+| `RefreshQueue` | 刷新期间到达的请求合并成结束后再跑一次 | `Channel(CONFLATED)`，支付后的刷新能补一次新查询 |
+| `PendingFailure` | 最近一次等待提示的失败 | 用状态保存而非事件：界面不在前台时发生的失败，回前台再提示；`acknowledge` 只清同一条 |
+
+`refreshAll` 用 `supervisorScope` 同时跑多个刷新、互不影响，全部结束后抛第一个失败——这比 `try_join!` 更接近「首页五块数据各自独立」的真实需求。
+
+### 9.3 偏好面（`AppPreferences`）
+
+15 个字段，分四组：启动页（`StartDestination`）、外链方式（应用内 Custom Tabs / 系统浏览器）、诊断（崩溃上报、文件日志）、教室楼栋顺序与隐藏、更新（自动检查、角标、GitHub 通道 `Official/Proxy7ed/Custom`）、隐私（`PrivacyMask`、头像打码、课表随机化种子）。
+
+值得抄的两条：**楼栋顺序 + 隐藏**（`classroomBuildingOrder` / `hiddenClassroomBuildingIds`）和**外链通道可配**（GitHub 直连/代理/自定义，但检查更新始终直连以保 SHA-256 可信）。
+
+### 9.4 日历同步的内容指纹
+
+`calendarSyncFingerprint(termId, lessons, reminderMinutes)` 用 FNV-1a 64 位哈希（`0xcbf29ce484222325` / `1099511628211`）算一次同步的指纹，存进 `TimetableExportSettings.syncedTermFingerprints`。下次同步时指纹相同就跳过，不同才重写——比我们「整学期删了重建」省事，也不会在用户手动改过日历后误删。
+
+### 9.5 导出偏好
+
+`TimetableExportReminder { None, 10, 15, 30 }` + `onlyPinned`（只导出置顶课程）+ 自定义日历名/颜色。我们只导 `.ics`，所以只取了前两项里对 `.ics` 有意义的部分。
+
+### 9.6 国际化
+
+`AppLanguage { System, English, Chinese }`，用 `languageTag` 空串表示跟随系统，`fromLanguageTags` 只看主语言子标签（`zh-Hans-CN` → `zh`）。资源按 Compose 的 `stringResource` 组织。我们目前是纯中文硬编码，桌面端要国际化得先抽一层文案表——这是产品层欠账，不是协议层。
+
+### 9.7 发布与更新
+
+- 版本号在 `gradle.properties`，`ReleaseNotes.kt` 在应用内展示更新说明。
+- 自更新走 GitHub Release：`GithubReleaseSource` 拉 `releases/latest`，`GithubPackageUpdateEngine` 下载并校验 SHA-256，安装结果三态 `Succeeded / Rejected / Unconfirmed`。
+- CI 用 GitHub Actions 出 Android APK/AAB、桌面 MSI/DMG、iOS 归档，签名材料走 secrets。
+
+### 9.8 本轮采纳的东西
+
+只取了一条，因为它对 `.ics` 直接有效：**课前提醒**。
+
+```sh
+zzu-campus eas ics --account <账号> --output timetable.ics --reminder 15 --calendar-name 我的课表
+```
+
+`IcsOptions { calendar_name, reminder_minutes }`，每个 `VEVENT` 里写 `BEGIN:VALARM / ACTION:DISPLAY / DESCRIPTION:<课程名> / TRIGGER:-PT15M / END:VALARM`；`reminder_minutes` 为 `None` 或 `0` 时不写；`calendar_name` 为空白时回退学期名。新增 2 个单测（写提醒 + 空白回退），zzu-cas 87 项。
+
+其余（刷新原语、失败分级、指纹同步、偏好面、国际化）都属于客户端产品层，等桌面端把「五块数据各自刷新」的需求做实了再按需移植；协议侧没有对应改动。

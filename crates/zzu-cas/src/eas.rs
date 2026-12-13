@@ -310,6 +310,27 @@ impl EasClient {
         Ok(crate::calendar::timetable_to_ics(&semester, &sessions))
     }
 
+    /// 与 [`Self::timetable_ics`] 相同，但可指定日历名与课前提醒。
+    pub async fn timetable_ics_with(
+        &self,
+        semester_id: Option<i64>,
+        options: &crate::calendar::IcsOptions,
+    ) -> Result<String, CasError> {
+        let semester = match semester_id {
+            Some(id) => self
+                .semesters()
+                .await?
+                .into_iter()
+                .find(|semester| semester.id == id)
+                .ok_or_else(|| CasError::InvalidInput(format!("找不到学期 {id}")))?,
+            None => self.current_semester().await?,
+        };
+        let sessions = self.timetable(Some(semester.id), true).await?;
+        Ok(crate::calendar::timetable_to_ics_with(
+            &semester, &sessions, options,
+        ))
+    }
+
     /// 查询待考安排（教务只返回尚未结束的考试）。
     ///
     /// # Errors

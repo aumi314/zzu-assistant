@@ -22,7 +22,7 @@ mod portrait;
 mod sso;
 mod transcript;
 
-pub use calendar::timetable_to_ics;
+pub use calendar::{IcsOptions, timetable_to_ics, timetable_to_ics_with};
 pub use cashier::{
     PaymentAction, PaymentChannel, PaymentDevice, PaymentField, RechargeConfig, RechargeOrder,
 };

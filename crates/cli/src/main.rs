@@ -225,6 +225,14 @@ enum EasCommand {
         semester: Option<i64>,
         #[arg(long, help = "写入文件；缺省打印到标准输出")]
         output: Option<std::path::PathBuf>,
+        #[arg(
+            long,
+            value_name = "MINUTES",
+            help = "课前提醒分钟数（如 10/15/30），缺省不写提醒"
+        )]
+        reminder: Option<u32>,
+        #[arg(long, value_name = "NAME", help = "日历名称，缺省用学期名")]
+        calendar_name: Option<String>,
     },
     #[command(about = "查询成绩（可按学期名过滤）")]
     Grades {
@@ -1171,9 +1179,15 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
             device,
             semester,
             output,
+            reminder,
+            calendar_name,
         } => {
             let client = eas_client(account, device).await?;
-            let text = client.timetable_ics(semester).await?;
+            let options = zzu_cas::IcsOptions {
+                calendar_name,
+                reminder_minutes: reminder,
+            };
+            let text = client.timetable_ics_with(semester, &options).await?;
             match output {
                 Some(path) => {
                     std::fs::write(&path, &text)?;

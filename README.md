@@ -66,7 +66,7 @@ zzu-campus eas transcript --account 2021000101            # 完整成绩单（�
 zzu-campus eas transcript --account 2021000101 --format html --output 成绩单.html   # 导出 HTML 打印件
 zzu-campus mail send --account 2021000101 --to a@b.com --subject 标题 --body 正文 --dry-run
 zzu-campus mail send --account 2021000101 --to a@b.com --subject 标题 --body 正文 --yes
-zzu-campus eas ics --account 2021000101 -o 课表.ics       # 课表导出为日历
+zzu-campus eas ics --account 2021000101 -o 课表.ics --reminder 15   # 课表导出为日历（带课前提醒）
 zzu-campus eas apps                                        # 教务页面清单（学业预警等）
 
 # 邮箱（复用 CAS 会话换取邮箱 sid）

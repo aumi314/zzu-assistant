@@ -12,18 +12,49 @@ use crate::eas::{CourseSession, Semester};
 /// 日历里展示的时区。
 const TIMEZONE: &str = "Asia/Shanghai";
 
+/// 导出偏好：日历名与课前提醒。
+///
+/// 默认值等价于旧行为（用学期名当日历名、不写提醒），所以 [`timetable_to_ics`]
+/// 与 [`timetable_to_ics_with`] 对同一份课表输出的差异只在偏好上。
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct IcsOptions {
+    /// 写进 `X-WR-CALNAME` 的日历名；`None` 时用学期名。
+    pub calendar_name: Option<String>,
+    /// 课前提醒分钟数；`None` 或 `0` 不写 `VALARM`。
+    pub reminder_minutes: Option<u32>,
+}
+
 /// 把课表导出成 `.ics` 文本。
 ///
 /// `sessions` 通常是 [`crate::EasClient::timetable`] 的返回值；没有日期或时间的
 /// 记录会被跳过（这类记录无法定位到具体时刻）。
 pub fn timetable_to_ics(semester: &Semester, sessions: &[CourseSession]) -> String {
+    timetable_to_ics_with(semester, sessions, &IcsOptions::default())
+}
+
+/// 与 [`timetable_to_ics`] 相同，但可以指定日历名与课前提醒。
+pub fn timetable_to_ics_with(
+    semester: &Semester,
+    sessions: &[CourseSession],
+    options: &IcsOptions,
+) -> String {
     let mut lines: Vec<String> = vec![
         "BEGIN:VCALENDAR".into(),
         "VERSION:2.0".into(),
         "PRODID:-//ZZU Assistant//Timetable//CN".into(),
         "CALSCALE:GREGORIAN".into(),
         "METHOD:PUBLISH".into(),
-        format!("X-WR-CALNAME:{}", escape(&semester.name_zh)),
+        format!(
+            "X-WR-CALNAME:{}",
+            escape(
+                options
+                    .calendar_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(&semester.name_zh)
+            )
+        ),
         format!("X-WR-TIMEZONE:{TIMEZONE}"),
         "BEGIN:VTIMEZONE".into(),
         format!("TZID:{TIMEZONE}"),
@@ -60,7 +91,7 @@ pub fn timetable_to_ics(semester: &Semester, sessions: &[CourseSession]) -> Stri
     });
 
     for slot in &slots {
-        lines.extend(slot.to_ics());
+        lines.extend(slot.to_ics(options.reminder_minutes));
     }
 
     lines.push("END:VCALENDAR".into());
@@ -129,7 +160,7 @@ impl Slot {
         }
     }
 
-    fn to_ics(&self) -> Vec<String> {
+    fn to_ics(&self, reminder_minutes: Option<u32>) -> Vec<String> {
         let mut days = self.days.clone();
         days.sort_unstable();
         days.dedup();
@@ -167,6 +198,13 @@ impl Slot {
         }
         if !self.description.is_empty() {
             lines.push(format!("DESCRIPTION:{}", escape(&self.description)));
+        }
+        if let Some(minutes) = reminder_minutes.filter(|minutes| *minutes > 0) {
+            lines.push("BEGIN:VALARM".into());
+            lines.push("ACTION:DISPLAY".into());
+            lines.push(format!("DESCRIPTION:{}", escape(&self.summary)));
+            lines.push(format!("TRIGGER:-PT{minutes}M"));
+            lines.push("END:VALARM".into());
         }
         lines.push("END:VEVENT".into());
         lines
@@ -369,6 +407,37 @@ mod tests {
         assert!(ics.contains("\\;"));
         for line in ics.split("\r\n") {
             assert!(line.len() <= 75, "line too long: {line}");
+        }
+    }
+
+    #[test]
+    fn writes_alarm_and_custom_calendar_name() {
+        let sessions = vec![session("2026-09-07", 1, "南1-101")];
+        let options = IcsOptions {
+            calendar_name: Some("我的课表".into()),
+            reminder_minutes: Some(15),
+        };
+        let ics = timetable_to_ics_with(&semester(), &sessions, &options);
+
+        assert!(ics.contains("X-WR-CALNAME:我的课表"));
+        assert_eq!(ics.matches("BEGIN:VALARM").count(), 1);
+        assert!(ics.contains("TRIGGER:-PT15M"));
+        assert!(ics.contains("ACTION:DISPLAY"));
+        assert!(ics.contains("DESCRIPTION:高等数学"));
+    }
+
+    #[test]
+    fn omits_alarm_when_disabled_or_zero() {
+        let sessions = vec![session("2026-09-07", 1, "南1-101")];
+        for minutes in [None, Some(0)] {
+            let options = IcsOptions {
+                calendar_name: Some("   ".into()),
+                reminder_minutes: minutes,
+            };
+            let ics = timetable_to_ics_with(&semester(), &sessions, &options);
+            assert!(!ics.contains("VALARM"));
+            // 空白日历名回退到学期名
+            assert!(ics.contains("X-WR-CALNAME:2026-2027学年第一学期"));
         }
     }
 
