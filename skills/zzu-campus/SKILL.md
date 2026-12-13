@@ -161,6 +161,16 @@ zzu-campus isps --json
 4. **被拒冷却**：后台 `watch` 模式在门户拒绝登录后会冷却一小时；手动 `login` 不受此限，可立即重试。
 5. **多网卡**：Linux / macOS 若探测到错误出口，用 `--interface <网卡名>` 指定真正连接校园网的接口。
 
+## 走 MCP 而不是命令行（可选）
+
+装了桌面端或自己编译过 `zzu-campus-mcp` 时，客户端可以直接挂 MCP 服务器，不必拼命令行：
+
+```sh
+claude mcp add zzu-campus -- "$HOME/myproject/zzu-assistant/target/release/zzu-campus-mcp"
+```
+
+工具名与命令一一对应（`zzu_status`、`zzu_devices`、`zzu_eas_*`、`zzu_card_*`、`zzu_mail_*`、`zzu_library_borrow`、`zzu_sso_list`），全部只读；充值与发信不注册，需要时仍回到 CLI 走两次确认。MCP 进程与 CLI 共用 `session.json`，所以先 `zzu-campus ac login --account <学号>` 登录一次即可。
+
 ## 平台备注
 
 - Windows / macOS / Linux 均可用 CLI。`--interface` 仅 Linux / macOS 支持。

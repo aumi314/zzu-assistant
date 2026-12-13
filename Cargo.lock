@@ -6719,6 +6719,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zzu-campus-mcp"
+version = "0.8.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+ "zzu-campus",
+ "zzu-cas",
+]
+
+[[package]]
 name = "zzu-cas"
 version = "0.8.2"
 dependencies = [

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/campus", "crates/cli", "crates/zzu-cas", "src-tauri"]
+members = ["crates/campus", "crates/cli", "crates/zzu-cas", "crates/zzu-mcp", "src-tauri"]
 default-members = ["crates/campus", "crates/cli"]
 exclude = ["third_party"]
 resolver = "3"

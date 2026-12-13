@@ -123,6 +123,19 @@ $ zzu-campus isps --json
 
 仓库提供 [`skills/zzu-campus/SKILL.md`](skills/zzu-campus/SKILL.md)，把上述命令封装成可直接挂载给 Claude Code / Codex 的技能，模型据此知道何时、如何调用 `zzu-campus`。参照抖音 `douyin-open-cli`、飞书 `lark-cli` 的做法：**CLI 全 JSON 返回 + 配套 Skill**，模型零适配即可读取与编排。
 
+## MCP 服务器（给 AI Agent 直接调用）
+
+`crates/zzu-mcp` 提供 stdio MCP 服务器，把上面的能力注册成 14 个只读工具：`zzu_status`、`zzu_devices`、`zzu_eas_semesters`、`zzu_eas_timetable`、`zzu_eas_grades`、`zzu_eas_exams`、`zzu_eas_classrooms`、`zzu_eas_plan`、`zzu_card_balance`、`zzu_card_energy`、`zzu_mail_unread`、`zzu_mail_list`、`zzu_library_borrow`、`zzu_sso_list`。Claude Code / Codex 这类客户端不必拼命令行，直接调用工具即可。
+
+```sh
+cargo build --release -p zzu-campus-mcp
+claude mcp add zzu-campus -- "$PWD/target/release/zzu-campus-mcp"
+```
+
+- **与 CLI 共用会话**：先 `zzu-campus ac login --account <学号>` 登录一次，MCP 进程读同一份 `session.json`；也可以设置 `ZZU_CAS_ACCOUNT` / `ZZU_CAS_PASSWORD`（触发 MFA 时再给 `ZZU_CAS_SMS_CODE`）。
+- **只读**：电费充值、发信、改密这类写操作不注册，避免模型误触真实扣款或真实投递。
+- **适合长驻**：进程按行读 JSON-RPC，一次登录长期复用令牌，适合挂在编辑器里整天开着。
+
 ## 无桌面 Linux
 
 无桌面的 Linux 可以使用 systemd 用户服务运行 `watch`。把 `zzu-campus` 放到 `~/.local/bin`，再生成仅供本机用户服务使用的凭据。

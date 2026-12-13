@@ -1,0 +1,18 @@
+[package]
+name = "zzu-campus-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "郑州大学助手 MCP 服务器（stdio）：把校园网、统一身份认证与教务/校园卡/邮箱能力暴露给 AI Agent"
+
+[[bin]]
+name = "zzu-campus-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util"] }
+zzu-campus.workspace = true
+zzu-cas = { path = "../zzu-cas" }

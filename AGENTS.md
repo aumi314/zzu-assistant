@@ -3,8 +3,9 @@
 - Keep the ZZU campus portal client in `crates/campus` and the headless entry point in `crates/cli`.
 - Keep the unified authentication (CAS) and campus card / payment clients in `crates/zzu-cas`; that crate must stay free of Tauri and UI dependencies.
 - Keep the Tauri app in `src-tauri` and its static frontend in `ui`.
+- Keep the MCP stdio server in `crates/zzu-mcp`; it exposes only read-only tools, reuses the CLI's session archive instead of storing credentials, and must never register money-moving or mail-sending operations.
 - Validate the gateway and use HTTPS for login. Keep credentials in the platform credential store or the service credential directory. Use synthetic credentials in tests and examples. Never persist payment passwords.
 - Money-moving calls must stay two-phase: stage a short-lived ticket, show the amount, then confirm. Treat an unreadable response as "result unknown" and never auto-retry a debit.
-- Verify authentication changes with `cargo test -p zzu-campus -p zzu-campus-cli -p zzu-cas`. Desktop and packaging changes also require `cargo check -p zzu-campus-desktop` and the relevant build or UI verification.
+- Verify authentication changes with `cargo test -p zzu-campus -p zzu-campus-cli -p zzu-cas -p zzu-campus-mcp`. Desktop and packaging changes also require `cargo check -p zzu-campus-desktop` and the relevant build or UI verification.
 - Campus online-session lookups are per access controller: each AC only reports the sessions in its own segment, so `online_sessions` must merge every reachable candidate instead of returning the first hit, and the CLI must not present one AC's count as the account total.
 - `third_party/libzzu` is a read-only vendored snapshot of <https://github.com/Illustar0/libzzu> (MIT OR Apache-2.0), kept for protocol reference only. It is excluded from the workspace, is not a dependency, and must not be edited, built, or tested from this repo. Its own `AGENTS.md` / `CLAUDE.md` describe upstream and do not apply here; see `third_party/libzzu/VENDOR.md`.

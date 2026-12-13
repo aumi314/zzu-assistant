@@ -77,7 +77,7 @@ jobs:
 
       - name: Run crate tests
         shell: bash
-        run: cargo test --locked --target ${{ matrix.target }} -p zzu-campus -p zzu-campus-cli -p zzu-cas
+        run: cargo test --locked --target ${{ matrix.target }} -p zzu-campus -p zzu-campus-cli -p zzu-cas -p zzu-campus-mcp
 
   build-desktop:
     name: Build desktop (${{ matrix.target }})
@@ -180,6 +180,10 @@ jobs:
         shell: bash
         run: cargo build --locked --release --target ${{ matrix.target }} -p zzu-campus-cli
 
+      - name: Build MCP artifact
+        shell: bash
+        run: cargo build --locked --release --target ${{ matrix.target }} -p zzu-campus-mcp
+
       - name: Build Tauri installers
         shell: bash
         run: cargo tauri build --no-bundle --target ${{ matrix.target }} -- --locked
@@ -200,19 +204,26 @@ jobs:
           source_dir="${TARGET_DIR}/bundle"
           bundle_dir="artifacts/${TARGET}"
           mkdir -p "${bundle_dir}"
+          mcp_name="zzu-campus-mcp"
+          if [ "${BUNDLE_OS}" = "windows" ]; then
+            mcp_name="zzu-campus-mcp.exe"
+          fi
           case "${BUNDLE_OS}" in
             windows)
               cp "${TARGET_DIR}/${CLI_NAME}" "${bundle_dir}/zzu-campus-${TARGET}.exe"
+              cp "${TARGET_DIR}/${mcp_name}" "${bundle_dir}/zzu-campus-mcp-${TARGET}.exe"
               find "${source_dir}" -type f \( -iname '*.msi' -o -iname '*-setup.exe' \) -exec cp {} "${bundle_dir}/" \;
               ;;
             macos)
               cp "${TARGET_DIR}/${CLI_NAME}" "${bundle_dir}/zzu-campus-${TARGET}"
-              chmod +x "${bundle_dir}/zzu-campus-${TARGET}"
+              cp "${TARGET_DIR}/${mcp_name}" "${bundle_dir}/zzu-campus-mcp-${TARGET}"
+              chmod +x "${bundle_dir}/zzu-campus-${TARGET}" "${bundle_dir}/zzu-campus-mcp-${TARGET}"
               find "${source_dir}" -type f -iname '*.dmg' -exec cp {} "${bundle_dir}/" \;
               ;;
             linux)
               cp "${TARGET_DIR}/${CLI_NAME}" "${bundle_dir}/zzu-campus-${TARGET}"
-              chmod +x "${bundle_dir}/zzu-campus-${TARGET}"
+              cp "${TARGET_DIR}/${mcp_name}" "${bundle_dir}/zzu-campus-mcp-${TARGET}"
+              chmod +x "${bundle_dir}/zzu-campus-${TARGET}" "${bundle_dir}/zzu-campus-mcp-${TARGET}"
               shopt -s nullglob
               installers=("${source_dir}"/deb/*.deb "${source_dir}"/appimage/*.AppImage "${source_dir}"/rpm/*.rpm)
               for installer in "${installers[@]}"; do
