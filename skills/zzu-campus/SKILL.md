@@ -16,7 +16,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 查是否联网 / 需不需要认证 | `zzu-campus status --json` | 是 |
 | 认证过期，重新登录（需用户提供账号密码） | `zzu-campus login` | 否 |
 | 注销当前终端的在线会话（换号 / 断开） | `zzu-campus logout --json` | 否（有副作用） |
-| 查这个账号有几台设备在线 / 哪台占着名额 | `zzu-campus devices --account <学号> --json` | 否 |
+| 查这个账号有几台设备在线 / 哪台占着名额 | `zzu-campus devices --account <学号> --json` | 是（需登录） |
 | 只查本机当前会话 | `zzu-campus devices --ip <本机IP> --json` | 是 |
 | 想知道当前门户地址（排查用） | `zzu-campus discover --json` | 是 |
 | 列出运营商选项（移动 / 联通 / 电信） | `zzu-campus isps --json` | 是 |
@@ -90,10 +90,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `eas classroom-options`：空教室查询的可选条件，返回 `campuses/buildings/roomTypes/floors/units`（节次含起止时间）。
 - `eas classrooms [--date YYYY-MM-DD] [--campus N] [--buildings 1,2] [--room-types 3] [--floors 2,3] [--min-seats N] [--max-seats N] [--free] [--all] [--page N] [--size N]`：空教室查询，日期缺省为东八区今天。`--free` 只保留当天整天空闲的教室；`--all` 抓取全部页（4 路并发，最多 40 页），适合一次给出候选清单。返回 `items[{id,name,campus,buildingId,occupations[{activityName,startTime,endTime}]}]` 与 `totalItems/totalPages`。
 - `eas plan [--code 01]`：培养方案完成情况，按培养类别展开模块树与课程，返回 `cultivateCode/cultivateName/requiredCredits/passedCredits/takingCredits/progressPercent/modules[]`。
-- `eas transcript --format text|json|html|csv [--output PATH]`：html/csv 走本地渲染，输出自包含页面或 RFC 4180 表格；`--output` 缺省或 `-` 打印到标准输出。
-- **TLS**：`mail.v.zzu.edu.cn` 只返回叶子证书，链上缺 DigiCert 中间证书；`MailClient` 已内置 `certs/digicert-basic-ov-g2-cn.pem`（有效期至 2032-12-14）作为额外根，无需调用方处理。
-- `mail send`：先用 `--dry-run` 打印摘要（收件人/主题/字数/正文类型），确认无误再带 `--yes` 真实投递；非交互环境没有 `--yes` 会直接报错。这是不可撤销的对外动作，务必先预览。返回 `{messageId}`（可能为空）。
-- `eas transcript`：完整成绩单，按学期归并（最新在前），返回 `gpa/rank{rank,total}/earnedCredits/semesters[{id,code,name,startDate,credits,gpa,courses[{courseCode,courseName,credits,score,gradePoint,passed,retake,state}]}]`。未完成评教的课程 `score/gradePoint/passed` 为空，不要当成挂科。
+- `eas transcript --format text|json|html|csv [--output PATH]`：完整成绩单，按学期归并（最新在前），返回 `gpa/rank{rank,total}/earnedCredits/semesters[{id,code,name,startDate,credits,gpa,courses[{courseCode,courseName,credits,score,gradePoint,passed,retake,state}]}]`；`html` / `csv` 走本地渲染，输出自包含打印页或 RFC 4180 表格。未完成评教的课程 `score/gradePoint/passed` 为空，不要当成挂科。
 - `eas ics`：把课表导出成 iCalendar 文本，多周同一时段合并为一条 `RRULE` 事件，停课周进 `EXDATE`；`-o` 写文件，缺省打印到标准输出；`--reminder <分钟>` 写 `VALARM` 课前提醒，`--calendar-name` 改日历名（缺省用学期名）。桌面端「导出日历」按钮写到系统下载目录。
 - `eas apps`：教务单页应用清单（`student_status`、`academic_warnings`、`grades`、`school_calendar` 等 10 项）。`eas app-url <key>` 生成带 `idToken` 的地址，**含会话票据**，只回显给用户本人。
 
@@ -108,6 +105,8 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `mail url`：网页版邮箱免登录地址。**含会话票据**，只回显给用户本人。
 - `mail read --id <编号>`：读单封邮件，返回主题 / 发件人 / 收件人 / 时间 / 正文 / 附件清单（附件含 id、文件名、类型、大小）；`--out` 把正文落盘（HTML 优先，缺省纯文本）。
 - `mail download --id <编号> --attachment <附件编号>`：下载附件（走 `mbox:getMessageData` 取原始报文后按偏移切片解码），缺省按附件原名保存到当前目录，`--out` 指定路径。
+- `mail send --to <收件人> --subject <主题> --body <正文>`：先用 `--dry-run` 打印摘要（收件人/主题/字数/正文类型），确认无误再带 `--yes` 真实投递；非交互环境没有 `--yes` 会直接报错。这是不可撤销的对外动作，务必先预览。返回 `{messageId}`（可能为空）。
+- **TLS**：`mail.v.zzu.edu.cn` 只返回叶子证书，链上缺 DigiCert 中间证书；`MailClient` 已内置 `certs/digicert-basic-ov-g2-cn.pem`（有效期至 2032-12-14）作为额外根，无需调用方处理。
 
 `zzu-campus sso` 生成带 `idToken` 的免登录跳转地址：
 
