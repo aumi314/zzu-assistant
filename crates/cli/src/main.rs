@@ -728,19 +728,10 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
                     kind: zzu_cas::AuthErrorKind::MfaRequired,
                     ..
                 }) => {
-                    let challenge = client.send_sms().await?;
-                    let phone = challenge
-                        .secure_phone
-                        .unwrap_or_else(|| "已绑定手机".into());
-                    if !io::stdin().is_terminal() {
-                        return Err("短信 MFA 需要交互终端输入验证码。".into());
-                    }
-                    eprint!("短信已发送至 {phone}，请输入验证码：");
-                    let mut code = String::new();
-                    io::stdin().read_line(&mut code)?;
+                    let code = sms_code(&client).await?;
                     client.verify_sms(code.trim()).await?;
                     client.login().await?;
-                    mfa_hint = Some(phone);
+                    mfa_hint = Some("短信验证码".to_owned());
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -792,16 +783,7 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
                     kind: zzu_cas::AuthErrorKind::MfaRequired,
                     ..
                 }) => {
-                    let challenge = client.send_sms().await?;
-                    let phone = challenge
-                        .secure_phone
-                        .unwrap_or_else(|| "已绑定手机".into());
-                    if !io::stdin().is_terminal() {
-                        return Err("短信 MFA 需要交互终端输入验证码。".into());
-                    }
-                    eprint!("短信已发送至 {phone}，请输入验证码：");
-                    let mut code = String::new();
-                    io::stdin().read_line(&mut code)?;
+                    let code = sms_code(&client).await?;
                     client.verify_sms(code.trim()).await?;
                     client.login().await?;
                 }
@@ -864,6 +846,26 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
 /// 交互输入统一身份认证密码并完成登录；如触发短信 MFA，会提示输入验证码。
 ///
 /// 返回客户端与本次已发送短信的手机号（未触发 MFA 时为 `None`）。
+/// 取得短信验证码：优先读环境变量，其次发短信并等待终端输入。
+async fn sms_code(client: &zzu_cas::CasClient) -> Result<String, Box<dyn std::error::Error>> {
+    if let Ok(value) = std::env::var("ZZU_CAS_SMS_CODE")
+        && !value.trim().is_empty()
+    {
+        return Ok(value.trim().to_owned());
+    }
+    let challenge = client.send_sms().await?;
+    let phone = challenge
+        .secure_phone
+        .unwrap_or_else(|| "已绑定手机".into());
+    if !io::stdin().is_terminal() {
+        return Err("短信 MFA 需要交互终端输入验证码，或通过 ZZU_CAS_SMS_CODE 提供验证码。".into());
+    }
+    eprint!("短信已发送至 {phone}，请输入验证码：");
+    let mut code = String::new();
+    io::stdin().read_line(&mut code)?;
+    Ok(code.trim().to_owned())
+}
+
 async fn cas_login(
     account: String,
     device: Option<String>,
@@ -886,16 +888,10 @@ async fn cas_login(
             kind: zzu_cas::AuthErrorKind::MfaRequired,
             ..
         }) => {
-            let challenge = client.send_sms().await?;
-            let phone = challenge
-                .secure_phone
-                .unwrap_or_else(|| "已绑定手机".into());
-            eprint!("短信已发送至 {phone}，请输入验证码：");
-            let mut code = String::new();
-            io::stdin().read_line(&mut code)?;
+            let code = sms_code(&client).await?;
             client.verify_sms(code.trim()).await?;
             client.login().await?;
-            mfa_phone = Some(phone);
+            mfa_phone = Some("短信验证码".to_owned());
         }
         Err(error) => return Err(error.into()),
     }
