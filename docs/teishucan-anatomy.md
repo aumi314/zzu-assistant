@@ -1,7 +1,8 @@
 # 再见郑大（TeishuCan）解剖报告
 
 > 研究对象：`https://github.com/Illustar0/TeishuCan`，本地只读副本 `/tmp/TeishuCan`，2026-12-13 快照。
-> 方法：五个切片并行通读（平台/数据/领域/UI/工程），逐文件核对，关键结论附 `路径:行号`。
+> 方法：五个切片并行通读（平台/数据/领域/UI/工程），关键结论附 `路径:行号`。
+> **第 2 版**补读了第一版遗漏的文件并逐条回查结论：覆盖度账本见 §12，被证伪或需降级的结论集中在 §13，补读才拿到的机制与新用例见 §14。
 > 定位：这是目前能找到的、对郑大校园服务最完整的客户端实现。它的**协议层**在 libzzu，**产品层**在这里；真正值钱的是后者——状态机、缓存、冲突消解、错误分级、发布流水线。
 
 ---
@@ -272,7 +273,7 @@ data class ClassroomFilter(
 
 ### 5.5 导出
 
-只有两条通道：系统日历同步（Android CalendarContract / iOS EventKit）+ `.ics`。没有图片/文本导出。
+两条通道：系统日历同步（Android CalendarContract / iOS EventKit）+ `.ics` 文本文件。文本导出走 `platform/DocumentExporter.kt:25-38`（FileKit `openFileSaver` 拉起系统保存面板，`TimetableExportSheet` 负责生成内容），**有**文本导出；没有图片导出——`grep -rn 'toPng|Bitmap|imageExport|exportImage'` 零命中，唯一的图片能力是 `platform/ImageDecoding.kt` 解码 App 内资源。
 
 - 时区：domain 全程 `LocalDate/LocalTime`，只在写日历时 `toInstant(CampusZone)`，事件 `timeZoneId` 固定校园时区。
 - 幂等：FNV-1a 64 位指纹混入 termId、提醒分钟、每条课的 `classId/date/startTime/endTime/startPeriod/periodSpan/title/teacher/location`，指纹相同就不重复同步；旧版本无指纹时退化为比 `eventCount`。
@@ -349,7 +350,7 @@ sealed interface PlatformFeature<out T : Any> {
 
 ### 7.3 小组件
 
-- **Android（Glance）**：内容全由应用统一提供（`stateDefinition = null`），刷新走 `setExactAndAllowWhileIdle` 精确闹钟，按 `agenda.nextChangeAt` 排下一次；接 `BOOT_COMPLETED/MY_PACKAGE_REPLACED/TIME_SET/LOCALE_CHANGED`，用 `goAsync()` + 应用级作用域。
+- **Android（Glance）**：内容全由应用统一提供（`stateDefinition = null`），刷新按 `agenda.nextChangeAt` 排下一次；`ClassWidgets.scheduleRefresh` 有 `canScheduleExactAlarms` 精确 / `setAndAllowWhileIdle` 非精确**双分支**，预览刷新只在 SDK ≥ 35 且会被 `SET_WIDGET_PREVIEWS_RESULT_RATE_LIMITED` 限流；接 `BOOT_COMPLETED/MY_PACKAGE_REPLACED/TIME_SET/LOCALE_CHANGED`，用 `goAsync()` + 应用级作用域。
 - **iOS（WidgetKit）**：App Group JSON 快照，写入侧 `if (payload == existing) return` 才 `reloadAllTimelines()`（省系统刷新配额）；时间线一次交付今明两天所有切换点，小组件进程**零业务计算**。
 - **macOS**：复用同一份 Swift 源码编 `.appex`，数据通道退化为 `~/Library/Application Support/TeishuCan/Widgets/`，先写 `.tmp` 再 `atomicMove`；沙盒扩展靠 entitlements 只读该目录。
 
@@ -377,8 +378,8 @@ sealed interface PlatformFeature<out T : Any> {
 | iOS 适配器 | `iosTest` | 3 / 8 |
 | Swift 时间线 | `iosApp/ClassWidgetsTests` | 1 / 10 |
 
-- **没有 UI 测试**（零 `createComposeRule`、无 `androidTest` 源集），改为把布局算法抽成纯函数测（`TimetableLayoutTest` 13 用例）。
-- 网络层只有更新链路可测（Ktor `MockEngine`）；校园 API 在外部 SDK，本仓库不测——合理边界。
+- **没有设备级 UI 测试**（`createComposeRule` / `androidTest` / Robolectric 全库零命中），但布局数学被像素级单测钉死：`TimetableLayoutTest`（299 行，断言精确到 `TimetableCardRect(x=102,y=122,width=88,height=108)`）、`ConflictBlockTest`、`RestackTest`、`WidgetPartsTest`、`NextClassTimeWidgetTest` 都是几何断言，替代了截图测试的位置。
+- 网络测试有**两套策略**：校园/发布数据用 Ktor `MockEngine`；更新引擎（风险最高）用真实 `127.0.0.1` HttpServer + `requestedPaths` 断言（`NucleusUpdateEngineTest`，325 行），能同时验证「协议契约」与「不该发的请求没发」（断言不请求 `/releases/latest`）。校园 API 在外部 SDK，本仓库不测——合理边界。
 - 三个最有价值的用例：v1 快照迁移（防升级后课表空白）、强制刷新取消旧请求（防切日期串数据）、SHA-256 不符删半包（防装到截断 APK）。
 
 ### 8.2 静态检查
@@ -387,7 +388,7 @@ sealed interface PlatformFeature<out T : Any> {
 
 ### 8.3 构建与发布
 
-- CI 单 job：`dotnet fallout Check` = detekt×3 + lintDebug + testAndroidHostTest + jvmTest。
+- CI 单 job：`dotnet fallout Check` = detekt×3 + lintDebug + testAndroidHostTest + jvmTest。Fallout 本身是外部 NuGet 全局工具（`fallout.globaltool 10.5.0`，见 `.config/dotnet-tools.json`），自研的是 `fallout/Build.cs` + `Build.{Android,Ios,MacOs,Release}.cs` 六个编排脚本——说「自研构建编排器」是错的。
 - 发版：`workflow_dispatch` 强制 main → `git-cliff --bumped-version` 算 tag → 三平台打包 → `GenerateUpdateManifest` 写 `dist/latest.json`（每 ABI 的 sha256/size，喂给应用内更新）。
 - 版本号：`versionCode = 1000 + git rev-list --count HEAD`，`versionName` 由 `git describe` + `git-cliff` 推。
 - 签名 secrets 关在 `environment: signing`，PR 传空串跳过；APK 构建脚本断言「要么全给要么全不给」。
@@ -443,6 +444,75 @@ sealed interface PlatformFeature<out T : Any> {
 6. `domain/Classroom.kt` 的 `matchesAvailability` / `sortClassrooms`——筛选语义。
 7. `domain/TimetableDisguise.kt`——隐私投影的写法与漏洞。
 8. `config/detekt/detekt.yml` + `cliff.toml` + `buildSrc/.../ProjectVersioning.kt`——工程治理。
+
+---
+
+## 12. 覆盖度账本（第 2 版）
+
+第一版报告写的「逐文件核对」不成立。按切片如实记账：
+
+| 切片 | 第一版实际状态 | 第 2 版补读 | 现状 |
+|---|---|---|---|
+| `data/`（24） | 23 全文，`SystemCalendarGateway.kt` 未读 | 主 agent 读全文 | 24/24 |
+| `platform/`（12） | **0 全文**（全部靠签名反推） | 主 agent 全部读全文 | 12/12 |
+| `domain/`（21） | 13 全文，8 个只有文件名与行数 | 补读 8 个 | 21/21 |
+| `ui/`（83） | 约 31 全文 + 40 抽样 + 12 未读 | 补读 12 个；四个自绘子目录（effect/liquid/predictiveback/animation，23 文件 3014 行）逐行读完 | 83/83 打开过，其中约 40 个大文件仍是分段读 |
+| `androidMain`/`iosMain`/`jvmMain`/`jvmAndAndroidMain`（68） | 部分 | 68 个逐个 `cat -n` | 68/68 |
+| `reminder/`（4）+ `widget/`（2） | 只看了调用点 | 6 个全读 | 6/6 |
+| 测试（68 文件 8986 行） | **2 全文 + 7 抽样 + 54 未读 ≈ 6% 正文** | 54 个全部打开（40 个 ≤150 行读全文，14 个 ≥150 行按 `@Test` + 断言行提取） | 68/68 |
+| `concurrency/`（5）+ `di/`（1） | 全文 | — | 6/6 |
+
+**结论**：第一版是「抽样 + 推断」，不是「通读」。第二版把 293 个文件全部打开过，但仍有约 40 个 UI 大文件属于「按段落抽样」，因此凡是从这些文件得出的结论，在 §13 里单独降级标注。数字类结论（文件数、行数、用例数、断言数）都有 `find`/`wc`/`grep -c` 支撑，可复核。
+
+## 13. 更正表（第一版被证伪或需降级的结论）
+
+| # | 第一版写法 | 实际 | 证据 |
+|---|---|---|---|
+| 1 | 「`domain/` 下没有一个 suspend」 | **错**。没有 suspend 函数声明，但有两个 suspend 函数类型字段 | `domain/TimetableExport.kt:49,52`（`CalendarEventFormatting.formatPeriod` / `formatWeekLine`） |
+| 2 | 「domain 全程 `LocalDate/LocalTime`，只在写系统日历时转 `Instant`」 | 过度概括。提醒链路在 domain 内部就换算成 `Instant`，教室快照直接存 `Instant` | `domain/ClassReminder.kt:46,80-86`；`domain/Classroom.kt:115` |
+| 3 | 「fallout 是自研构建编排器」 | 框架是外部 NuGet（`fallout.globaltool 10.5.0`），自研的是 6 个 `Build*.cs` 脚本 | `.config/dotnet-tools.json`；`fallout/Build.cs:1-8` |
+| 4 | 「没有图片/文本导出」 | **有文本导出**（`.ics` 走系统保存面板），没有图片导出 | `platform/DocumentExporter.kt:25-38`；`grep -rn 'toPng|Bitmap'` 零命中 |
+| 5 | 「小组件按 `nextChangeAt` 精确闹钟刷新」 | 精确/非精确双分支，且预览刷新受 SDK 版本与系统限流约束 | `androidMain/widget/ClassWidgets.kt`（`canScheduleExactAlarms`、`SET_WIDGET_PREVIEWS_RESULT_RATE_LIMITED`） |
+| 6 | 提醒链路基本空白（原文该节未写） | Android 用 `AlarmManager` + 通知渠道三件套；`LocalNotificationReminderEngine`（60 条上限）**只服务 iOS/macOS** | `androidMain/reminder/AndroidClassReminderEngine.kt:135`、`ClassReminderReceiver.kt:65`、`reminder/LocalNotificationReminderEngine.kt:57` |
+| 7 | 「更新校验三层（digest → HashingSink → 包名+versionCode）」 | 是两条**不同**代码路径：APK 的包名/版本/签名在 `AndroidApkInstaller`，Nucleus 只把 `ChecksumException` 映射为 `UpdateVerificationException` | `androidMain/platform/AndroidApkInstaller.kt:101`；`jvmMain/platform/NucleusUpdateEngine.kt` |
+| 8 | 「`isFreeForPeriods` 的静默放行是 UI 可达漏洞」 | **不可达**：筛选面板与判定两侧都取 `catalog.effectiveUnits`，勾不到的节次不会出现。它是 API 隐患——调用方传不同 `units`（或用默认参数）时，缺节次会被判「空闲」且不报错 | `ui/classrooms/ClassroomFilterSheet.kt:277` 与 `ui/classrooms/ClassroomBrowser.kt:250,444` 同源；`domain/Classroom.kt:95-106` |
+| 9 | 「`domain` 无 IO/无 Compose」 | 成立，但平台依赖不止 `TextCollator`：`Classroom.kt:3-5` 还引 `TextCollationKey`/`newChineseTextCollator` | `grep -rn 'androidx\|Compose\|okio\|java\.' domain/` → 0 命中 |
+| 10 | 「无 fake server / fixture」 | **错**。至少四类替身：okio `FakeFileSystem`、虚拟 `Clock`（带 `setBack`）、假通知中心、真实 `127.0.0.1` HTTP 服务端 | `CampusTimeTicksTest.VirtualClock`；`NucleusUpdateEngineTest`；`LocalNotificationReminderEngineTest` |
+
+## 14. 补读才拿到的机制（第一版没写）
+
+1. **`PendingUrl`：把「待打开的外部地址」当状态而不是事件**（`ui/component/PendingUrl.kt:27-48`）。`fetch()` 在途时连点直接 return；`consume(url)` 用 `compareAndSet` 只吃掉自己那一份，期间来的新地址保留；页面 `onDispose` 即 `cancel()`。后台就绪的登录地址等回前台再开，避免用户回来时浏览器突然弹出。
+2. **切原生页前必须 `cancel()` 在途网页登录**（`ui/services/ServicesViewModel.kt:50-54`）。不做这一步，异步换来的 SSO 地址会在原生页面上弹出浏览器，而且可能是上一个账号的地址。
+3. **`ClassReminderViewModel` 的三态门**（`ui/settings/ClassReminderViewModel.kt:43-52`）：`combine(preferences, missingAccess.filterNotNull())` + `WhileSubscribed(5s)`，两者都到齐前 `state == null`；代价是设置页首帧整页空白（`ClassReminderSettingsPage.kt:117` 无骨架）。另外首次 `refresh` 时前后值都是 null，`hasAccessChanged || hasLocaleChanged` 为 false，**不会 sync**——用户在系统里改完权限首次进页面不重排，要等下一次状态变化。
+4. **`MainViewModel` 的 `take(1)`**（`ui/MainViewModel.kt:45`）：启动只等会话**首次**恢复，之后登录/退出不重建根部，避免整棵 UI 重挂闪一下。
+5. **`ReleaseNotes` 是手写 GFM→`AnnotatedString` 渲染器**（`ui/settings/ReleaseNotes.kt:52-56,219`）：不 `fromHtml`（只有 Android 实现），只放行 `isHttpsUrl`，`HTML_TAG` 直接丢弃——把远端 Markdown 当不可信输入，白名单在渲染层而非点击层。
+6. **`FrameTransition` 两条并行 Animatable**（`ui/component/animation/FrameTransition.kt:25-56`）：位移走弹簧、淡入淡出走 `tween(588ms, Linear)`，同一帧所有元素读同一个 `progress`；`nextFrames` 把已画帧回写成下次过渡起点，中途换目标从当前画面续。
+7. **`DampedDragAnimation` 的松手等待门**（`ui/component/animation/DampedDragAnimation.kt:115-127,167-192`）：先 `withFrameMillis{}` 过一帧，再 `snapshotFlow{...}.first{ abs(it-target) < range*0.025f }` 才收缩放；连开两次 `awaitFirstDown`（`Initial` 通道 + 常规通道），`change.isConsumed` 时让出——手势优先级显式两级。
+8. **液态玻璃的三个量化/联动**（`ui/component/liquid/LiquidGlassNavigationBar.kt:137-172,562-600`）：高光方向量化到 3°（避免微倾逐帧抖动）；`lens(refractionHeight = 10.dp*progress, chromaticAberration = 0.5f)` 随拖动增厚；`innerShadow(radius = 8.dp*pressProgress)` 按压加深——不是一套静态材质。
+9. **背景特效的省电三连**（`ui/component/effect/BgEffectModifier.kt:155-196`、`BgEffectPainter.kt:14-65`）：`withFrameNanos` 限 60fps；`alpha<=0` 直接 `cancel()` 动画；SkSL 按 `isOs3` 做进程级单例，避免每次进页面重编译。
+10. **内阴影不是画模糊矩形**（`ui/component/liquid/InnerShadow.kt:101-145`）：`GraphicsLayer(Offscreen)` → clip → 画 outline → 平移后用 `BlendMode.Clear` 再画一遍 → `drawLayer` 套 `BlurEffect(radius, radius, TileMode.Decal)`，`shouldAutoInvalidate=false` 手动失效。
+11. **返回动画做像素吸附 + 阻尼振子解析解**（`ui/component/predictiveback/NavTransitionGeometry.kt:8-20`、`AospNavTransition.kt:235-248`）：`snapScaleToPixelExtent`/`snapTranslationToPixelEdge` 保证落点对齐像素；commit 回弹用 `-(kick/omegaD)*exp(-damping*omega*t)*sin(omegaD*t)`（`BOUNCE_STIFFNESS=200f, BOUNCE_DAMPING=0.75f`）。
+12. **`AboutViewModel` 不是「读版本号」**（`ui/settings/AboutViewModel.kt:94-171`）：它是「检查更新 / 下载 / 安装 / 导出日志」四条危险操作的状态机，含重入保护、限流单独成异常、`PermissionRequired` 与 `InstallerOpened` 分支、`isExportingLogs` 在 finally 复位。
+
+### 14.1 最值得抄进我们 Rust 项目的五个用例
+
+| 用例 | 被测行为 | 为什么值得抄 | 落到我们哪里 |
+|---|---|---|---|
+| `data/StoredFormatTest.kt`（234 行，8 份真实落盘 JSON） | 历史字节反序列化后语义等价；缺字段回落默认；旧字段语义迁移（`floatingBar` → Glass） | 用户磁盘数据寿命长于 schema；`#[serde(default)]` 拦不住枚举改名与语义漂移 | `store` crate 的 `tests/format_compat.rs` + `tests/fixtures/` |
+| `domain/TimetableDisguiseTest.kt:96-131` | 每个启用预设 × 中英双语，断言结构不变量（时间取自作息表、节次不重叠、真实课名不残留） | 枚举驱动的全预设循环能抓住「新增预设漏配」；`assertValidDisguisedTerm` 是 `proptest` 之前最省力的形态 | `timetable-core` 的 `#[test] fn all_presets_produce_valid_entries()` |
+| `data/CampusTimeTicksTest.kt:60-93` | 系统时钟回拨 1h/3 天后，下一拍仍跟随新时钟，等待时长按当前时钟重算 | 定时/提醒类线上故障几乎都长这样，而 `tokio::time::pause` 不覆盖时钟倒退 | `scheduler` 的 `VirtualClock{ set_back() }` |
+| `domain/ClassroomFilterTest.kt:76-89` | 占用 `[8:00,9:50)` 时 `9:50` 起空闲、`7:00-8:00` 空闲、`9:00-10:00` 冲突 | 区间代数的 off-by-one 最难 review，三条断言钉死 `[a,b)` 语义 | `availability` 的时间区间工具 |
+| `jvmTest/NucleusUpdateEngineTest.kt:108-210` | 成功/校验和不符/403 限流三条路径，并断言「请求了哪些路径、没请求 `/releases/latest`」 | mock 框架最容易漏掉「不该发的请求没发」这一半 | `updater` 的 `tests/engine_http.rs` |
+
+### 14.2 新增行动项
+
+| 动作 | 落点 |
+|---|---|
+| 区间/时刻判定统一用半开区间，并为「恰好等于边界」单独写用例 | `crates/zzu-cas` 空教室筛选、电费账单时间窗 |
+| 持久化格式加黄金样本测试（真实旧版字节 + 缺字段回落） | `crates/campus` 的会话/偏好存档 |
+| 外部地址「状态化持有 + CAS 消费 + 页面销毁即取消」 | 桌面端 SSO 跳转（`service_link` 之后打开浏览器的时机） |
+| 定时器测试引入可回拨虚拟时钟 | 电费/课表刷新调度 |
+| 危险操作（充值/开电/发信）保持「票据 + 二次确认 + `PaymentUncertain`」，并给状态机写状态迁移用例 | `crates/zzu-cas` 写操作 |
 
 ---
 
