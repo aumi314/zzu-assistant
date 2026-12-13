@@ -39,6 +39,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 发邮件（真实投递） | `zzu-campus mail send --account <账号> --to <收件人> --subject <主题> --body <正文> --dry-run`，确认后把 `--dry-run` 换成 `--yes` | 是（需登录，且不可撤销） |
 | 导出课表到日历（.ics） | `zzu-campus eas ics --account <账号> -o 课表.ics` | 是（需登录） |
 | 学业预警 / 学籍 / 校历等教务页面 | `zzu-campus eas apps` / `eas app-url <key> --account <账号>` | 否（含会话票据） |
+| 导出统一认证头像 | `zzu-campus ac portrait --account <账号> --out avatar.png` | 是（需登录） |
 | 查邮箱未读 / 收件箱 | `zzu-campus mail unread` / `mail list --page 1` | 是（需登录） |
 | 取网页版邮箱免登录入口 | `zzu-campus mail url --account <账号>` | 否（含会话票据） |
 | 读邮件正文 / 看附件 | `zzu-campus mail read --account <账号> --id <邮件编号> [--out 正文.txt]` | 是（需登录） |

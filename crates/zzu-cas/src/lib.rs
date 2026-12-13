@@ -18,6 +18,7 @@ mod library;
 mod mail;
 mod models;
 mod plan;
+mod portrait;
 mod sso;
 mod transcript;
 
@@ -43,6 +44,7 @@ pub use mail::{
 };
 pub use models::{MfaStatus, PersonalInfo, SmsChallenge, Tokens};
 pub use plan::{PlanCourse, PlanModule, ProgramCompletion, completion_summary};
+pub use portrait::Portrait;
 pub use sso::{EasApp, Service};
 pub use transcript::{CourseGrade, GpaRank, SemesterTranscript, Transcript};
 

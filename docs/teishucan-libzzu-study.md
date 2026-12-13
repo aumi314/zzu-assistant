@@ -232,6 +232,7 @@ GET {portal}/eportal/portal/online_list?callback=dr1005&user_account=<学号>
 | 课表导出日历（RRULE + EXDATE + 时区） | ✅ | `crates/zzu-cas/src/calendar.rs` | 合并 / 断周 / 折行 / 转义单测（4 项） |
 | 成绩单导出（HTML 打印件 / CSV） | ✅ | `crates/zzu-cas/src/transcript.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | HTML 转义 / CSV 引号 / HTML、CSV 渲染单测（2 项） |
 | 邮件发信（Coremail `mbox:compose`，纯文本 / HTML） | ✅ | `crates/zzu-cas/src/mail.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | 草稿校验 / 请求体 / 回执解析单测（4 项）；无真号验证 |
+| 统一认证头像（`portrait`） | ✅ | `crates/zzu-cas/src/portrait.rs` | MIME 校验 / 空响应 / base64 往返单测（5 项） |
 | 图书馆借阅（借阅历史 / 统计） | ✅ | `crates/zzu-cas/src/library.rs`、`crates/cli/src/main.rs`、`src-tauri/src/app.rs` | 票据地址拼装 / 错误码表 / 分页校验单测（3 项）；链路：CAS `idToken` → `cas/t/login?origService&origCasSecret` → `uaslib/cas/zzuCas/login` → `findlib` 会话 |
 
 ### 图书馆（uaslib + findlib）协议笔记
@@ -246,3 +247,52 @@ GET {portal}/eportal/portal/online_list?callback=dr1005&user_account=<学号>
 **空教室 / 培养方案 / 邮箱已落地**：三者当初被判定为「独立大模块、无账号无法验证」而搁置，2026-12 用真实账号跑通后已补齐（见 §7）。剩下的只有学业预警与学籍——教务只在单页应用里提供，`eas apps` / `eas app-url` 生成免登录入口交给浏览器。
 
 **验证状态**：截至 2026-12-13，真实账号已跑通校园网登录 / 在线终端 / CAS 登录（含短信 MFA）/ 课表 / 成绩 / 成绩单 / 空教室 / 培养方案 / 邮箱读信与附件下载 / 图书馆借阅。仍未用真号验证的：电费充值（真实扣款）、`mail send` 真实投递、图书馆续借与预约。首次验证电控时优先看 `crates/zzu-cas/src/ecard.rs` 的字段映射（尤其 `energy_account` 的 `unitPrice` / `electricityBalance` 在不同房间类型下可能缺失）。
+
+
+## 8. TeishuCan 应用层（2026-12-13，`66bc562`）
+
+协议层（libzzu）在 §3–§6 已经吃透，但「应用层怎么用这些协议」是另一回事。这一节记录通读 TeishuCan 源码后的结论。
+
+### 8.1 技术形态
+
+- Kotlin Multiplatform + Compose Multiplatform + Miuix 界面，`commonMain` 下 152 个 Kotlin 文件，`androidApp` / `desktopApp` / `iosApp` 三个壳。
+- 业务协议**不在应用里**：依赖 `com.illustar0:zzu:0.7.0`（libzzu 的 Kotlin 封装，经 C ABI 调用 Rust）。我们 vendored 的是 libzzu `v0.8.1`，比它新一个版本。
+- 分层：`data/`（各业务仓库 + 快照/缓存/更新/会话）→ `domain/`（模型与纯函数）→ `ui/`（页面与 ViewModel），DI 用 Metro（`@SingleIn(AppScope::class)`）。
+
+### 8.2 原生解析 vs 只开网页
+
+| 能力 | TeishuCan | zzu-assistant |
+|---|---|---|
+| CAS 登录 / 短信 MFA / 设备信任 | 原生 | 原生 |
+| 头像 | 原生（`cas.portrait()`） | 原生（`ac portrait`） |
+| 课表 / 学期 | 原生 | 原生 |
+| 空教室 | 原生（自定义楼栋 + 筛选 + 分页并发） | 原生（筛选 + 全量并发） |
+| 校园卡余额 / 充值 | 原生 | 原生 |
+| 电费（多表、层级选择、充值三态） | 原生 | 原生（单房间 + 两阶段确认） |
+| 成绩 / 考试 / 成绩单 | **只开网页** | 原生解析 + 成绩单 HTML/CSV |
+| 培养方案 / 学籍 / 学业预警 / 校历 / 开课 / 教室课表 | **只开网页** | 培养方案原生；其余开网页 |
+| 邮箱 | 只开网页 | 原生（未读 / 列表 / 读信 / 附件 / 发信） |
+| 图书馆借阅 | 只开网页 | 原生（历史 / 统计） |
+| 课表导出 | 系统日历同步 | `.ics` 导出 + 系统日历同步不需要 |
+| CLI / JSON / Agent 接口 | 无 | 全部子命令 `--json` |
+
+结论：TeishuCan 是「手机端体验优先」，把难啃的解析留给网页；zzu-assistant 是「Agent 优先」，必须把数据解析成 JSON，所以成绩/考试/邮箱/借阅这些它跳过的，我们反而必须自己做。
+
+### 8.3 值得借鉴的应用层设计
+
+1. **桌面小组件**：今日课程、下一节课、下节课倒计时、节次条四种，`ClassWidgetRefreshReceiver` 定时刷新。
+2. **上课提醒**：15/30/45/60 分钟四档，分「在路上」（15 分钟）与「即将上课」两个阶段，`AlarmManager` + 通知渠道，按 `(classId, startsAt)` 去重。
+3. **系统日历幂等同步**：按学期把课程写进系统日历，用 fingerprint 判断是否需要重同步，支持整学期删除；比导出 `.ics` 再手动导入省事，但依赖平台日历权限。
+4. **离线快照**：课表 / 空教室 / 校园卡 / 电量 / 头像五类快照落盘，带体积统计与一键清理，不碰登录会话。
+5. **应用自更新**：GitHub Release 作为更新源，下载后校验，安装结果分成功 / 拒绝 / 未确认三态。
+6. **课表伪装**（`TimetableDisguise`）：按周生成一张假课表（随机块、`******` / `▇▇▇▇▇` 打码、固定种子），用于不想被旁人看见真实课表的场景。
+7. **隐私遮罩 / 深链接**：金额与学号可按设置打码；`AppDeepLink` 支持从外部跳到指定页。
+8. **多电表**：楼 → 层 → 房间三级选择，可添加多块表并自定义名称，首页显示剩余电量合计。
+
+### 8.4 协议层唯一漏掉的东西：头像
+
+`GET https://authx-service.s.zzu.edu.cn/personal/api/v1/personal/me/portrait`，头 `X-Id-Token: <userToken>`，成功直接返回图像字节（`Content-Type: image/*`）；`404` / `204` / 空内容表示没设置头像。已移植为 `zzu_cas::Portrait` 与 `zzu-campus ac portrait`（`--out` 落盘，`--json` 只输出媒体类型与字节数）。
+
+### 8.5 没有照搬的部分
+
+小组件、上课提醒、系统日历同步、自更新、课表伪装都属于「手机/桌面客户端产品层」，依赖各平台通知、日历、安装器权限；zzu-assistant 的桌面端是 Tauri，手机端尚未开工，这些等手机端立项时再按平台能力重做，协议侧不需要新接口。

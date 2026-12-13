@@ -116,6 +116,15 @@ enum AcCommand {
         #[arg(long)]
         device: Option<String>,
     },
+    #[command(about = "导出统一身份认证个人中心的头像")]
+    Portrait {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "保存路径；缺省写入当前目录 avatar.<扩展名>")]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -792,6 +801,47 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
                 println!("姓名：{}", info.name);
                 println!("身份：{}", info.identity_type_name);
                 println!("单位：{}", info.organization_name);
+            }
+            Ok(true)
+        }
+        AcCommand::Portrait {
+            account,
+            device,
+            out,
+        } => {
+            let (client, _) = cas_login(account, device).await?;
+            match client.portrait().await? {
+                Some(portrait) => {
+                    let path = out.unwrap_or_else(|| {
+                        PathBuf::from(format!("avatar.{}", portrait.extension()))
+                    });
+                    fs::write(&path, &portrait.bytes)?;
+                    if json {
+                        println!(
+                            "{}",
+                            json!({
+                                "ok": true,
+                                "mediaType": portrait.media_type,
+                                "byteLen": portrait.byte_len(),
+                                "path": path,
+                            })
+                        );
+                    } else {
+                        println!(
+                            "头像：{}（{} 字节）→ {}",
+                            portrait.media_type,
+                            portrait.byte_len(),
+                            path.display()
+                        );
+                    }
+                }
+                None => {
+                    if json {
+                        println!("{}", json!({ "ok": true, "portrait": null }));
+                    } else {
+                        println!("该账号没有设置头像。");
+                    }
+                }
             }
             Ok(true)
         }
