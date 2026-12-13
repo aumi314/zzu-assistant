@@ -9,6 +9,8 @@ use zzu_campus::{CampusClient, Credentials, NetworkState, PortalEncryption, disc
 
 use std::path::PathBuf;
 
+mod session;
+
 #[cfg(target_os = "linux")]
 use std::{env, fs, time::Instant};
 #[cfg(target_os = "linux")]
@@ -102,6 +104,8 @@ enum AcCommand {
         #[arg(long, help = "设备 ID，缺省为本机标识")]
         device: Option<String>,
     },
+    #[command(about = "清除本地会话存档（下次调用需要重新登录）")]
+    Logout,
     #[command(about = "输出脱敏安全手机号并发送短信验证码（登录前置步骤）")]
     SendSms {
         #[arg(long)]
@@ -717,24 +721,7 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
 
     match command {
         AcCommand::Login { account, device } => {
-            let device_id = device.unwrap_or_else(|| format!("zzu-assistant({})", hostname_id()));
-            let password = prompt_password()?;
-            let client = zzu_cas::CasClient::new(account.clone(), password, device_id)?;
-            let mut mfa_hint = None;
-            let result = client.login().await;
-            match result {
-                Ok(()) => {}
-                Err(CasError::Authentication {
-                    kind: zzu_cas::AuthErrorKind::MfaRequired,
-                    ..
-                }) => {
-                    let code = sms_code(&client).await?;
-                    client.verify_sms(code.trim()).await?;
-                    client.login().await?;
-                    mfa_hint = Some("短信验证码".to_owned());
-                }
-                Err(error) => return Err(error.into()),
-            }
+            let (client, mfa_hint) = cas_login(account.clone(), device).await?;
             let info = client.user_info().await.ok();
             if json {
                 println!(
@@ -752,6 +739,15 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
                     Some(p) => println!("已登录：{}（{}）", p.name, p.organization_name),
                     None => println!("已登录统一身份认证。"),
                 }
+            }
+            Ok(true)
+        }
+        AcCommand::Logout => {
+            session::StoredSession::clear();
+            if json {
+                println!("{}", serde_json::json!({"ok": true, "action": "logout"}));
+            } else {
+                println!("已清除本地会话存档。");
             }
             Ok(true)
         }
@@ -843,9 +839,6 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
     }
 }
 
-/// 交互输入统一身份认证密码并完成登录；如触发短信 MFA，会提示输入验证码。
-///
-/// 返回客户端与本次已发送短信的手机号（未触发 MFA 时为 `None`）。
 /// 取得短信验证码：优先读环境变量，其次发短信并等待终端输入。
 async fn sms_code(client: &zzu_cas::CasClient) -> Result<String, Box<dyn std::error::Error>> {
     if let Ok(value) = std::env::var("ZZU_CAS_SMS_CODE")
@@ -857,22 +850,38 @@ async fn sms_code(client: &zzu_cas::CasClient) -> Result<String, Box<dyn std::er
     let phone = challenge
         .secure_phone
         .unwrap_or_else(|| "已绑定手机".into());
-    if !io::stdin().is_terminal() {
-        return Err("短信 MFA 需要交互终端输入验证码，或通过 ZZU_CAS_SMS_CODE 提供验证码。".into());
-    }
     eprint!("短信已发送至 {phone}，请输入验证码：");
     let mut code = String::new();
     io::stdin().read_line(&mut code)?;
     Ok(code.trim().to_owned())
 }
 
+/// 交互输入统一身份认证密码并完成登录；如触发短信 MFA，会提示输入验证码。
+///
+/// 返回客户端与本次已发送短信的手机号（未触发 MFA 时为 `None`）。
+///
+/// 流程照抄 TeishuCan 的 `ensureSignedIn`：先用存档令牌，失效了才用密码；
+/// 密码登录若被要求 MFA，验证通过后把设备标为受信任，之后同一设备不再要验证码。
 async fn cas_login(
     account: String,
     device: Option<String>,
 ) -> Result<(zzu_cas::CasClient, Option<String>), Box<dyn std::error::Error>> {
     use zzu_cas::CasError;
 
-    let device_id = device.unwrap_or_else(|| format!("zzu-assistant({})", hostname_id()));
+    let stored = session::StoredSession::load(&account);
+    let device_id = device
+        .or_else(|| stored.as_ref().map(|saved| saved.device_id.clone()))
+        .unwrap_or_else(|| session::device_id_for(&account));
+
+    if let Some(saved) = &stored {
+        let client = zzu_cas::CasClient::new(account.clone(), String::new(), device_id.clone())?;
+        client.set_tokens(saved.tokens.clone()).await?;
+        if client.login().await.is_ok() {
+            let _ = session::persist(&client, &account).await;
+            return Ok((client, None));
+        }
+    }
+
     let password = match std::env::var("ZZU_CAS_PASSWORD") {
         Ok(value) if !value.is_empty() => value,
         _ if io::stdin().is_terminal() => rpassword::prompt_password("统一身份认证密码：")?,
@@ -880,7 +889,7 @@ async fn cas_login(
             return Err("非交互环境请通过环境变量 ZZU_CAS_PASSWORD 提供统一身份认证密码。".into());
         }
     };
-    let client = zzu_cas::CasClient::new(account, password, device_id)?;
+    let client = zzu_cas::CasClient::new(account.clone(), password, device_id.clone())?;
     let mut mfa_phone = None;
     match client.login().await {
         Ok(()) => {}
@@ -891,10 +900,12 @@ async fn cas_login(
             let code = sms_code(&client).await?;
             client.verify_sms(code.trim()).await?;
             client.login().await?;
+            let _ = client.set_device_trust(&device_id, true).await;
             mfa_phone = Some("短信验证码".to_owned());
         }
         Err(error) => return Err(error.into()),
     }
+    let _ = session::persist(&client, &account).await;
     Ok((client, mfa_phone))
 }
 
