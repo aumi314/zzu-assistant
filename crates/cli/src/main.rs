@@ -704,8 +704,13 @@ async fn run_ac(command: AcCommand, json: bool) -> Result<bool, Box<dyn std::err
     use zzu_cas::CasError;
 
     let prompt_password = || -> Result<String, Box<dyn std::error::Error>> {
+        if let Ok(value) = std::env::var("ZZU_CAS_PASSWORD")
+            && !value.is_empty()
+        {
+            return Ok(value);
+        }
         if !io::stdin().is_terminal() {
-            return Err("输入密码时请使用交互终端。".into());
+            return Err("输入密码时请使用交互终端，或通过 ZZU_CAS_PASSWORD 提供密码。".into());
         }
         Ok(rpassword::prompt_password("统一身份认证密码：")?)
     };
