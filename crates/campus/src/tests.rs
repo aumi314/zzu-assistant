@@ -248,3 +248,22 @@ async fn online_when_connect_text_matches() {
     ));
     server.join().unwrap();
 }
+
+#[test]
+fn parses_eportal_online_list() {
+    let body = r#"dr1005({"result":1,"msg":"ok","total":2,"list":[{"online_session":52063,"online_time":"2026-12-13 16:16:08","online_ip":"10.166.209.105","online_mac":"eefc9fa30110","time_long":"10617","uplink_bytes":"181318","downlink_bytes":"13277","user_account":"202510010119","is_owner_ip":"0"},{"online_session":54220,"online_time":"2026-12-13 16:44:10","online_ip":"10.166.210.200","online_mac":"901057d0877f","time_long":"8935","uplink_bytes":"1299884","downlink_bytes":"1399305","user_account":"202510010119","is_owner_ip":1}]});"#;
+    let sessions = crate::client::parse_online_sessions(body).unwrap();
+    assert_eq!(sessions.len(), 2);
+    assert_eq!(sessions[0].session_id, 52063);
+    assert_eq!(sessions[0].online_seconds, 10617);
+    assert_eq!(sessions[0].uplink_bytes, 181_318);
+    assert!(!sessions[0].is_owner);
+    assert!(sessions[1].is_owner);
+    assert_eq!(sessions[1].mac, "901057d0877f");
+}
+
+#[test]
+fn rejects_online_list_without_result() {
+    let body = r#"dr1005({"result":0,"msg":"no"})"#;
+    assert!(crate::client::parse_online_sessions(body).is_err());
+}

@@ -35,6 +35,7 @@ zzu-campus login             # 需要认证时交互输入账号登录
 zzu-campus logout            # 注销当前终端在线会话（无需账号密码）
 zzu-campus discover          # 探测当前网络的郑大认证门户地址
 zzu-campus isps              # 查询门户提供的运营商选项
+zzu-campus devices --account 2021000101   # 列出该账号的在线终端（IP / MAC / 上线时间 / 流量）
 zzu-campus --interface wlp2s0 status   # Linux / macOS 多网卡指定出口
 
 # 统一身份认证（CAS）：校园卡 / 电控的前置登录

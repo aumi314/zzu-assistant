@@ -23,7 +23,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 
-pub use client::{CampusClient, IspInfo, NetworkState};
+pub use client::{CampusClient, IspInfo, NetworkState, OnlineSession};
 pub use crypto::PortalEncryption;
 pub use portal::{PortalInfo, discover_portal_info};
 pub use self_service::{OnlineDevice, SelfServiceClient};

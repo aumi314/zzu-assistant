@@ -23,6 +23,16 @@ const LOGIN_PATH: &str = "/eportal/portal/login";
 const LOGOUT_PATH: &str = "/eportal/portal/logout";
 /// 拉取门户配置（运营商列表）路径。
 const LOAD_CONFIG_PATH: &str = "/eportal/portal/page/loadConfig";
+/// 查询账号在线终端列表路径。
+const ONLINE_LIST_PATH: &str = "/eportal/portal/online_list";
+
+/// 在线终端查询的候选门户地址：已在线时探测拿不到重定向，按序尝试这些已知入口。
+const PORTAL_CANDIDATES: [&str; 4] = [
+    "https://portal0.zzu.edu.cn:802",
+    "https://portal1.zzu.edu.cn:802",
+    "http://172.16.0.114:801",
+    "http://172.16.4.14:801",
+];
 
 /// 当前网络状态。
 #[derive(Debug)]
@@ -64,6 +74,30 @@ pub struct IspInfo {
     pub name: String,
     /// 账号后缀（如 `@cmcc`，普通校园网为空）。
     pub suffix: String,
+}
+
+/// 门户会话表中的一条在线终端记录。
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSession {
+    /// 会话 ID。
+    pub session_id: u64,
+    /// 账号。
+    pub account: String,
+    /// 终端 IP。
+    pub ip: String,
+    /// 终端 MAC（小写、无分隔符）。
+    pub mac: String,
+    /// 上线时间（服务端原文）。
+    pub online_since: String,
+    /// 已在线秒数。
+    pub online_seconds: u64,
+    /// 上行字节数。
+    pub uplink_bytes: u64,
+    /// 下行字节数。
+    pub downlink_bytes: u64,
+    /// 是否为发起查询的终端。
+    pub is_owner: bool,
 }
 
 /// 校园网认证客户端。
@@ -310,6 +344,59 @@ impl CampusClient {
             .ok_or(crate::CampusError::InvalidReply)?;
         parse_isp_options(&body)
     }
+
+    /// 查询账号的在线终端列表。
+    ///
+    /// `account` 为空时只返回 `user_ip` 对应终端的会话；两者都为空时返回本终端记录。
+    pub async fn online_sessions(
+        &self,
+        account: Option<&str>,
+        user_ip: Option<&str>,
+    ) -> Result<Vec<OnlineSession>, crate::CampusError> {
+        let ip = user_ip.map(|ip| STANDARD.encode(ip)).unwrap_or_default();
+        let query = [
+            ("callback", "dr1005".to_owned()),
+            ("user_account", account.unwrap_or_default().to_owned()),
+            ("user_password", String::new()),
+            ("wlan_user_mac", String::new()),
+            ("wlan_user_ip", ip),
+            ("wlan_user_ipv6", String::new()),
+            ("jsVersion", "4.2.2".to_owned()),
+            ("lang", "zh".to_owned()),
+        ];
+        let mut candidates = vec![self.login_url.clone()];
+        for base in PORTAL_CANDIDATES {
+            if let Ok(base) = Url::parse(base)
+                && let Ok(url) = base.join(ONLINE_LIST_PATH)
+            {
+                candidates.push(url);
+            }
+        }
+        let mut failure = crate::CampusError::PortalUnavailable;
+        for url in candidates {
+            let Ok(response) = self.client.get(url).query(&query).send().await else {
+                continue;
+            };
+            if !response.status().is_success() {
+                continue;
+            }
+            let Some(body) = limited_text(response).await else {
+                continue;
+            };
+            match parse_online_sessions(&body) {
+                Ok(mut sessions) => {
+                    if let Some(ip) = user_ip {
+                        for session in &mut sessions {
+                            session.is_owner = session.ip == ip;
+                        }
+                    }
+                    return Ok(sessions);
+                }
+                Err(error) => failure = error,
+            }
+        }
+        Err(failure)
+    }
 }
 
 async fn limited_text(mut response: reqwest::Response) -> Option<String> {
@@ -335,6 +422,52 @@ fn parse_portal_reply(body: &str) -> Result<PortalAuth, crate::CampusError> {
         result: raw.result,
         message: raw.message,
     })
+}
+
+pub(crate) fn parse_online_sessions(body: &str) -> Result<Vec<OnlineSession>, crate::CampusError> {
+    let trimmed = body.trim().trim_end_matches(';').trim_end();
+    let json = trimmed
+        .split_once('(')
+        .and_then(|(_, rest)| rest.strip_suffix(')'))
+        .unwrap_or(trimmed);
+    let value: serde_json::Value =
+        serde_json::from_str(json).map_err(|_| crate::CampusError::InvalidReply)?;
+    if value.get("result").and_then(serde_json::Value::as_i64) != Some(1) {
+        return Err(crate::CampusError::InvalidReply);
+    }
+    let list = value
+        .get("list")
+        .and_then(serde_json::Value::as_array)
+        .ok_or(crate::CampusError::InvalidReply)?;
+    let text = |item: &serde_json::Value, key: &str| {
+        item.get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let number = |item: &serde_json::Value, key: &str| {
+        item.get(key)
+            .and_then(|value| {
+                value
+                    .as_u64()
+                    .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
+            })
+            .unwrap_or_default()
+    };
+    Ok(list
+        .iter()
+        .map(|item| OnlineSession {
+            session_id: number(item, "online_session"),
+            account: text(item, "user_account"),
+            ip: text(item, "online_ip"),
+            mac: text(item, "online_mac"),
+            online_since: text(item, "online_time"),
+            online_seconds: number(item, "time_long"),
+            uplink_bytes: number(item, "uplink_bytes"),
+            downlink_bytes: number(item, "downlink_bytes"),
+            is_owner: number(item, "is_owner_ip") == 1,
+        })
+        .collect())
 }
 
 fn parse_isp_options(body: &str) -> Result<Vec<IspInfo>, crate::CampusError> {

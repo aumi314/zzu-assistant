@@ -78,6 +78,13 @@ enum Command {
         #[command(subcommand)]
         command: LibraryCommand,
     },
+    #[command(about = "列出该账号的在线终端（IP、MAC、上线时间、流量）")]
+    Devices {
+        #[arg(long, help = "账号（学号）；缺省只查本终端")]
+        account: Option<String>,
+        #[arg(long, help = "本终端 IP；缺省自动探测")]
+        ip: Option<String>,
+    },
     #[cfg(target_os = "linux")]
     #[command(about = "定期检查，使用 systemd 服务凭据自动重登")]
     Watch,
@@ -484,9 +491,11 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
             }
             return Ok(true);
         }
-        Command::Status | Command::Login | Command::Logout | Command::Isps => {
-            discover_portal_info().await.ok()
-        }
+        Command::Status
+        | Command::Login
+        | Command::Logout
+        | Command::Isps
+        | Command::Devices { .. } => discover_portal_info().await.ok(),
         Command::Ac { .. } => unreachable!("Ac 已在前面返回"),
         Command::Card { .. } => unreachable!("Card 已在前面返回"),
         Command::Eas { .. } => unreachable!("Eas 已在前面返回"),
@@ -521,6 +530,43 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
         } else {
             for isp in isps {
                 println!("{}  {}", isp.name, isp.suffix);
+            }
+        }
+        return Ok(true);
+    }
+
+    if let Command::Devices { account, ip } = &args.command {
+        let ip = match ip {
+            Some(ip) => Some(ip.clone()),
+            None => discover_portal_info()
+                .await
+                .ok()
+                .map(|info| info.user_ip.to_string()),
+        };
+        let sessions = client
+            .online_sessions(account.as_deref(), ip.as_deref())
+            .await?;
+        if json {
+            println!("{}", serde_json::to_string_pretty(&sessions)?);
+        } else if sessions.is_empty() {
+            println!("没有在线终端。");
+        } else {
+            println!("{} 台终端在线：", sessions.len());
+            for session in &sessions {
+                println!(
+                    "  {}  {}  自 {} 起  {}  上行 {} / 下行 {}{}",
+                    session.ip,
+                    session.mac,
+                    session.online_since,
+                    format_duration(session.online_seconds),
+                    human_bytes(session.uplink_bytes),
+                    human_bytes(session.downlink_bytes),
+                    if session.is_owner {
+                        "  （本机）"
+                    } else {
+                        ""
+                    },
+                );
             }
         }
         return Ok(true);
@@ -573,6 +619,31 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
         }
     }
     Ok(print_state(&state, json))
+}
+
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+fn format_duration(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    if hours > 0 {
+        format!("{hours}h{minutes:02}m")
+    } else {
+        format!("{minutes}m")
+    }
 }
 
 fn print_state(state: &NetworkState, json: bool) -> bool {

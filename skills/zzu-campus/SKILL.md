@@ -16,6 +16,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 查是否联网 / 需不需要认证 | `zzu-campus status --json` | 是 |
 | 认证过期，重新登录（需用户提供账号密码） | `zzu-campus login` | 否 |
 | 注销当前终端的在线会话（换号 / 断开） | `zzu-campus logout --json` | 否（有副作用） |
+| 查这个账号有几台设备在线 / 哪台占着名额 | `zzu-campus devices --account <学号> --json` | 否 |
 | 想知道当前门户地址（排查用） | `zzu-campus discover --json` | 是 |
 | 列出运营商选项（移动 / 联通 / 电信） | `zzu-campus isps --json` | 是 |
 | 统一身份认证登录（教务/校园卡/邮箱的前置总开关） | `zzu-campus ac login --account <账号>` | 否 |
