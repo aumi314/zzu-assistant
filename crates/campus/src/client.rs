@@ -373,6 +373,7 @@ impl CampusClient {
             }
         }
         let mut failure = crate::CampusError::PortalUnavailable;
+        let mut collected: Vec<OnlineSession> = Vec::new();
         for url in candidates {
             let Ok(response) = self.client.get(url).query(&query).send().await else {
                 continue;
@@ -384,18 +385,29 @@ impl CampusClient {
                 continue;
             };
             match parse_online_sessions(&body) {
-                Ok(mut sessions) => {
-                    if let Some(ip) = user_ip {
-                        for session in &mut sessions {
-                            session.is_owner = session.ip == ip;
+                Ok(sessions) => {
+                    for session in sessions {
+                        if !collected
+                            .iter()
+                            .any(|known| known.session_id == session.session_id)
+                        {
+                            collected.push(session);
                         }
                     }
-                    return Ok(sessions);
                 }
                 Err(error) => failure = error,
             }
         }
-        Err(failure)
+        if collected.is_empty() {
+            return Err(failure);
+        }
+        if let Some(ip) = user_ip {
+            for session in &mut collected {
+                session.is_owner = session.ip == ip;
+            }
+        }
+        collected.sort_by_key(|session| session.session_id);
+        Ok(collected)
     }
 }
 

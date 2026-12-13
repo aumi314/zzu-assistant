@@ -568,6 +568,7 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
                     },
                 );
             }
+            println!("  注：门户按 AC 分表，其他楼段/网段的终端不出现在本表。");
         }
         return Ok(true);
     }
