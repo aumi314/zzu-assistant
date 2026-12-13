@@ -1,4 +1,6 @@
 # TeishuCan / libzzu 研究笔记与 zzu-assistant 对标
+> 配套文档：`docs/teishucan-anatomy.md`（TeishuCan 产品层解剖：会话状态机、缓存、冲突消解、工程实践）。
+
 
 > 研究对象：<https://github.com/Illustar0/TeishuCan>（再见郑大，Kotlin/Compose 跨平台客户端）
 > 及其底层 Rust 库 `libzzu` / `zzu`（`com.illustar0:zzu`）。
