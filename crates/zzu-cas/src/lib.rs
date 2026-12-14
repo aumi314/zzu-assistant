@@ -14,6 +14,7 @@ mod classroom;
 mod crypto;
 mod eas;
 mod ecard;
+mod elect;
 mod library;
 mod mail;
 mod models;
@@ -34,6 +35,7 @@ pub use eas::{CourseSession, EasClient, ExamEntry, GradeEntry, Semester};
 pub use ecard::{
     EcardClient, EnergyAccount, EnergyRecharge, PaymentCode, Transaction, TransactionKind,
 };
+pub use elect::{ElectCourse, ElectOutcome, ElectRound};
 pub use library::{
     DEFAULT_LOAN_PAGE_SIZE, LibraryClient, LoanHistoryPage, LoanRecord, MAX_LOAN_PAGE_SIZE,
 };
@@ -200,6 +202,12 @@ pub struct CasClient {
 }
 
 impl CasClient {
+    /// 登录账号（学号）。
+    #[must_use]
+    pub fn account(&self) -> &str {
+        &self.inner.account
+    }
+
     /// 使用账号、密码、设备 ID 创建客户端。仅初始化本地状态，不发请求。
     pub fn new(
         account: impl Into<String>,

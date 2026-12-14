@@ -68,6 +68,12 @@ zzu-campus mail send --account 2021000101 --to a@b.com --subject 标题 --body �
 zzu-campus mail send --account 2021000101 --to a@b.com --subject 标题 --body 正文 --yes
 zzu-campus eas ics --account 2021000101 -o 课表.ics --reminder 15   # 课表导出为日历（带课前提醒）
 zzu-campus eas apps                                        # 教务页面清单（学业预警等）
+zzu-campus eas elect probe   --account 2021000101            # 选课链路自检（SSO/JWT/学生 id/服务器时间）
+zzu-campus eas elect rounds  --account 2021000101            # 当前开放的选课轮次
+zzu-campus eas elect courses --account 2021000101 --round 1 --keyword 高等数学 --free  # 有名额的课
+zzu-campus eas elect mine    --account 2021000101 --round 1   # 本轮已选
+zzu-campus eas elect take    --account 2021000101 --round 1 --course 12345 --yes      # 选课
+zzu-campus eas elect grab    --account 2021000101 --round 1 --keyword 毛概 --interval 600 --minutes 120  # 抢课
 
 # 邮箱（复用 CAS 会话换取邮箱 sid）
 zzu-campus mail unread --account 2021000101               # 未读数
@@ -117,7 +123,7 @@ $ zzu-campus isps --json
 
 已实现：校园网认证全链路（探测 / 登录 / 下线 / 运营商 / 在线终端查询）、统一身份认证（含短信 MFA）、校园卡与电控（余额、账单、校园码、电费充值、网页收银台）、教务（学期 / 课表 / 课表日历导出 / 成绩 / 成绩单（含 HTML/CSV 导出） / 考试 / 空教室 / 培养方案 / 教务页面跳转）、邮箱（未读 / 收件箱 / 网页入口 / 发信 / 读正文 / 附件下载）、业务系统单点登录（图书馆、图书馆预约、请假、体育场馆预约、数字后勤、网上办事大厅、书记校长信箱、校园卡、邮箱）。
 
-课表可以导出成 `.ics`：同一门课同一时段的多周排课合并成一条带 `RRULE` 的日历事件，停课周写进 `EXDATE`，时区固定 `Asia/Shanghai`，可直接导入系统日历或 Google 日历。学业预警与学籍只在教务单页应用里提供，这里用 `eas apps` / `eas app-url` 生成免登录页面地址，交给浏览器打开。成绩单可导出为自包含 HTML（可直接打印或另存 PDF）或 CSV：`eas transcript --format html|csv --output 文件`，桌面端「成绩单」页签也有「导出 HTML / 导出 CSV」按钮。邮件支持按 Coremail XT 的 `mbox:compose` 真实投递纯文本或 HTML 邮件（`mail send`，先 `--dry-run` 看摘要，再 `--yes` 投递；桌面端两次点击确认）。图书馆借阅走「统一身份认证令牌 → uaslib 票据 → findlib 会话」这条链路（`library borrow` / `library stats`，桌面端「借阅」页签）；uaslib 的本地登录只对图书馆自建账号开放，统一认证账号会被拒（`errorCode=206`），所以不要用学号 + 密码直连登录页。统一认证头像可导出（`ac portrait`，未设置时明确提示）。尚未实现：图书馆续借 / 预约、邮件草稿箱与附件上传、邮件附件发送、学业预警的结构化解析（只有页面入口）。协议规格整理在 [`docs/teishucan-libzzu-study.md`](docs/teishucan-libzzu-study.md)；竞品再见郑大（TeishuCan）的逐文件解剖见 [`docs/teishucan-anatomy.md`](docs/teishucan-anatomy.md)，其 307 个源文件的覆盖账本见 [`docs/teishucan-file-ledger.md`](docs/teishucan-file-ledger.md)。
+课表可以导出成 `.ics`：同一门课同一时段的多周排课合并成一条带 `RRULE` 的日历事件，停课周写进 `EXDATE`，时区固定 `Asia/Shanghai`，可直接导入系统日历或 Google 日历。学业预警与学籍只在教务单页应用里提供，这里用 `eas apps` / `eas app-url` 生成免登录页面地址，交给浏览器打开。成绩单可导出为自包含 HTML（可直接打印或另存 PDF）或 CSV：`eas transcript --format html|csv --output 文件`，桌面端「成绩单」页签也有「导出 HTML / 导出 CSV」按钮。邮件支持按 Coremail XT 的 `mbox:compose` 真实投递纯文本或 HTML 邮件（`mail send`，先 `--dry-run` 看摘要，再 `--yes` 投递；桌面端两次点击确认）。图书馆借阅走「统一身份认证令牌 → uaslib 票据 → findlib 会话」这条链路（`library borrow` / `library stats`，桌面端「借阅」页签）；uaslib 的本地登录只对图书馆自建账号开放，统一认证账号会被拒（`errorCode=206`），所以不要用学号 + 密码直连登录页。统一认证头像可导出（`ac portrait`，未设置时明确提示）。选课走学生端 `course-selection-api`：`eas elect probe` 自检登录链，`rounds/courses/mine` 只读，`take/drop` 两阶段确认，`grab` 轮询余量自动提交（`--dry-run` 可演练）。尚未实现：图书馆续借 / 预约、邮件草稿箱与附件上传、邮件附件发送、学业预警的结构化解析（只有页面入口）、选课志愿模式（多志愿排序投档）。协议规格整理在 [`docs/teishucan-libzzu-study.md`](docs/teishucan-libzzu-study.md)；竞品再见郑大（TeishuCan）的逐文件解剖见 [`docs/teishucan-anatomy.md`](docs/teishucan-anatomy.md)，其 307 个源文件的覆盖账本见 [`docs/teishucan-file-ledger.md`](docs/teishucan-file-ledger.md)。
 
 ### 搭配 Agent Skill
 

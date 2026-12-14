@@ -356,3 +356,22 @@ zzu-campus eas ics --account <账号> --output timetable.ics --reminder 15 --cal
 `IcsOptions { calendar_name, reminder_minutes }`，每个 `VEVENT` 里写 `BEGIN:VALARM / ACTION:DISPLAY / DESCRIPTION:<课程名> / TRIGGER:-PT15M / END:VALARM`；`reminder_minutes` 为 `None` 或 `0` 时不写；`calendar_name` 为空白时回退学期名。新增 2 个单测（写提醒 + 空白回退），zzu-cas 87 项。
 
 其余（刷新原语、失败分级、指纹同步、偏好面、国际化）都属于客户端产品层，等桌面端把「五块数据各自刷新」的需求做实了再按需移植；协议侧没有对应改动。
+
+## 10. 选课子系统（course-selection，2026-12-14 实测）
+
+选课**不在** `eams-micro-server` 里，是独立的 Supwisdom 学生端 SPA，须单独走一条登录链。
+
+```text
+CAS(idToken) → https://jwxt.zzu.edu.cn/student/sso/login
+             → /student/for-std/course-select（内联 var url='.../?token=JWT'）
+             → https://jwxt.zzu.edu.cn/course-selection-api
+```
+
+- 学生端 SPA 是 EAMS `5.5.11.X`（Vue + Thymeleaf）；直接 `POST /student/login` 会被拒（`请通过统一身份认证门户登录`），必须用 service=`/student/sso/login` 的 CAS 跳转。
+- 鉴权：`Authorization: <JWT>`（无 `Bearer`）。JWT 只含 `iss=supwisdom`、`exp`、`username=学号`。
+- 学生内部 id ≠ CAS accountId：`GET /api/v1/student/course-select/multiple-students` → `data[{id:465580, code:"学号"}]`；用错 id 会 `UnauthorizedDataAccessException: 选课学生和登录用户不符`。
+- 端点（`S=/api/v1/student/course-select`）：`getCurrentDateTime`、`open-turns/{studentId}`、`query-condition/{turnId}`、`{studentId}/turn/{turnId}/select`、`major-plan/{turnId}/{studentId}`、`{studentId}/program-completion`、`selected-lessons/{turnId}/{studentId}`、`repaired-courses/{turnId}/{studentId}`、`addable-course-packs/{turnId}`、`status/{turnId}/{studentId}`、`unsigned-courses/{studentId}/{semesterId}`、`simplest-lessons/{turnId}`、`timetable-layout/{turnId}`、`std-count?lessonIds=`；写路径 `POST add-predicate` → `GET predicate-response/{studentId}/{requestId}`（PENDING 轮询）→ `POST add-request` → `GET add-drop-response/{studentId}/{requestId}`，退课同构（`drop-predicate`/`drop-request`）。
+- 响应信封 `{result:0, message, data}`。
+- **验证状态**：2026-12-14 用真号跑通「CAS→学生端→JWT→学生 id→服务器时间」，`open-turns` 返回空（非选课期）；写路径只能按 SPA 反推字段实现，需在窗口期实测。
+- 实现：`crates/zzu-cas/src/elect.rs`（`EasClient::{elect_probe, elect_rounds, elect_courses, elect_mine, elect_take, elect_drop}`）；CLI `eas elect {probe,rounds,courses,mine,take,drop,grab}`。
+

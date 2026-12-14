@@ -7,6 +7,8 @@
 //! 课表按「教学班 × 排课场次」铺平成一条条上课记录，成绩与考试同理。
 //! 周视图、冲突检测、`.ics` 导出都留给上层按需计算，避免在此重复实现一套日历引擎。
 
+use std::sync::Arc;
+
 use reqwest::Client;
 use serde::Serialize;
 use serde_json::Value;
@@ -14,7 +16,7 @@ use serde_json::Value;
 use crate::{AuthErrorKind, CasClient, CasError};
 
 /// 本科教务系统根地址。
-const EAS_URL: &str = "https://jwxt.zzu.edu.cn";
+pub(crate) const EAS_URL: &str = "https://jwxt.zzu.edu.cn";
 /// App 端 UA（与统一身份认证保持一致）。
 const APP_AGENT: &str = "SWSuperApp/1.1.1()";
 /// 单次请求超时。
@@ -135,8 +137,9 @@ pub struct ExamEntry {
 /// 本科教务客户端，复用统一身份认证会话。
 #[derive(Clone)]
 pub struct EasClient {
-    cas: CasClient,
-    http: Client,
+    pub(crate) cas: CasClient,
+    pub(crate) http: Client,
+    pub(crate) elect_session: Arc<tokio::sync::Mutex<Option<Arc<crate::elect::ElectSession>>>>,
 }
 
 impl EasClient {
@@ -151,7 +154,11 @@ impl EasClient {
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|error| CasError::Transport(error.to_string()))?;
-        Ok(Self { cas, http })
+        Ok(Self {
+            cas,
+            http,
+            elect_session: Arc::new(tokio::sync::Mutex::new(None)),
+        })
     }
 
     /// 校验教务门户会话：请求一次用户信息接口。
@@ -470,6 +477,11 @@ fn remote_error(message: &str) -> CasError {
     } else {
         CasError::Remote(message.to_string())
     }
+}
+
+#[allow(dead_code)]
+pub(crate) fn truncate_text(text: &str, limit: usize) -> String {
+    truncate(text, limit)
 }
 
 fn truncate(text: &str, limit: usize) -> String {

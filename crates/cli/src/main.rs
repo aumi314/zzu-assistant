@@ -199,6 +199,11 @@ enum CardCommand {
 
 #[derive(Subcommand)]
 enum EasCommand {
+    #[command(about = "网上选课：探测 / 轮次 / 课程 / 抢课 / 退课")]
+    Elect {
+        #[command(subcommand)]
+        command: ElectCommand,
+    },
     #[command(about = "列出可见学期（最新在前）")]
     Semesters {
         #[arg(long)]
@@ -327,6 +332,95 @@ enum EasCommand {
     },
 }
 
+/// 选课子命令。
+#[derive(Subcommand)]
+enum ElectCommand {
+    #[command(about = "探测选课接口是否可用（选课窗口期才有响应）")]
+    Probe {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    #[command(about = "列出选课轮次")]
+    Rounds {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    #[command(about = "列出某一轮的课程与余量")]
+    Courses {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "轮次 ID")]
+        round: String,
+        #[arg(long, help = "按课程名/代码/教师过滤")]
+        keyword: Option<String>,
+        #[arg(long, help = "只看还有名额的")]
+        free: bool,
+    },
+    #[command(about = "查看已选课程")]
+    Mine {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        round: String,
+    },
+    #[command(about = "选一门课")]
+    Take {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        round: String,
+        #[arg(long)]
+        course: String,
+        #[arg(long, help = "跳过确认")]
+        yes: bool,
+    },
+    #[command(about = "退一门课")]
+    Drop {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        round: String,
+        #[arg(long)]
+        course: String,
+        #[arg(long, help = "跳过确认")]
+        yes: bool,
+    },
+    #[command(about = "抢课：轮询余量，一有名额立刻提交")]
+    Grab {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        round: String,
+        #[arg(long, value_name = "ID", help = "目标课程 ID，可重复或逗号分隔")]
+        course: Vec<String>,
+        #[arg(long, help = "关键词：命中且有名额的课程都抢")]
+        keyword: Option<String>,
+        #[arg(long, help = "轮询间隔毫秒，缺省 800")]
+        interval: Option<u64>,
+        #[arg(long, help = "最长运行分钟数，缺省 60")]
+        minutes: Option<u64>,
+        #[arg(long, help = "只演练不发请求")]
+        dry_run: bool,
+        #[arg(long, help = "跳过确认")]
+        yes: bool,
+    },
+}
+
+/// 邮件子命令。
 #[derive(Subcommand)]
 enum MailCommand {
     #[command(about = "查询收件箱未读数")]
@@ -1105,8 +1199,10 @@ fn weekday_name(weekday: Option<u8>) -> String {
         .to_string()
 }
 
+#[allow(clippy::needless_return)]
 async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::error::Error>> {
     match command {
+        EasCommand::Elect { command } => return run_elect(command, json).await,
         EasCommand::Semesters { account, device } => {
             let client = eas_client(account, device).await?;
             let semesters = client.semesters().await?;
@@ -1944,6 +2040,387 @@ fn status_label(status: &str) -> &'static str {
         "exempt" => "免修",
         _ => "未修",
     }
+}
+
+async fn run_elect(command: ElectCommand, json: bool) -> Result<bool, Box<dyn std::error::Error>> {
+    match command {
+        ElectCommand::Probe { account, device } => {
+            let client = eas_client(account, device).await?;
+            let report = client.elect_probe().await?;
+            if json {
+                println!("{}", serde_json::to_string(&report)?);
+            } else {
+                println!("选课端点探测（404 = 该端点不存在或未开放）：");
+                for line in &report {
+                    println!("  {line}");
+                }
+                println!(
+                    "\n链路：CAS → /student/sso/login → /course-selection?token=JWT → course-selection-api。\n选课登录失败多为 window 未开放或令牌过期；窗口期用 `eas elect rounds` 查看轮次。"
+                );
+            }
+            Ok(true)
+        }
+        ElectCommand::Rounds { account, device } => {
+            let client = eas_client(account, device).await?;
+            let rounds = client.elect_rounds().await?;
+            if json {
+                println!("{}", serde_json::to_string(&rounds)?);
+            } else if rounds.is_empty() {
+                println!("没有可见的选课轮次（通常说明不在选课窗口期）。");
+            } else {
+                for round in &rounds {
+                    let span = match (&round.start_at, &round.end_at) {
+                        (Some(start), Some(end)) => format!("{start} ~ {end}"),
+                        _ => "时间未知".to_string(),
+                    };
+                    println!(
+                        "{}  {}  {}  {}",
+                        round.id,
+                        round.name,
+                        span,
+                        round.status.clone().unwrap_or_default()
+                    );
+                }
+            }
+            Ok(true)
+        }
+        ElectCommand::Courses {
+            account,
+            device,
+            round,
+            keyword,
+            free,
+        } => {
+            let client = eas_client(account, device).await?;
+            let mut courses = client.elect_courses(&round, keyword.as_deref()).await?;
+            if free {
+                courses.retain(zzu_cas::ElectCourse::has_seat);
+            }
+            if json {
+                println!("{}", serde_json::to_string(&courses)?);
+            } else if courses.is_empty() {
+                println!("没有符合条件的课程。");
+            } else {
+                for course in &courses {
+                    let seat = match course.remaining() {
+                        Some(left) => format!("{}/{left} 余", course.capacity.unwrap_or(0)),
+                        None => "余量未知".to_string(),
+                    };
+                    let flags = [
+                        course.chosen.then_some("已选"),
+                        course.conflict.then_some("冲突"),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("/");
+                    println!(
+                        "{:>8}  {}  {}  {}  {}  {}",
+                        course.id,
+                        course.name,
+                        course.teacher.clone().unwrap_or_default(),
+                        course.time_text.clone().unwrap_or_default(),
+                        seat,
+                        flags
+                    );
+                }
+                println!("\n共 {} 门", courses.len());
+            }
+            Ok(true)
+        }
+        ElectCommand::Mine {
+            account,
+            device,
+            round,
+        } => {
+            let client = eas_client(account, device).await?;
+            let courses = client.elect_mine(&round).await?;
+            if json {
+                println!("{}", serde_json::to_string(&courses)?);
+            } else if courses.is_empty() {
+                println!("这一轮还没有已选课程。");
+            } else {
+                for course in &courses {
+                    println!(
+                        "{:>8}  {}  {}  {}",
+                        course.id,
+                        course.name,
+                        course.teacher.clone().unwrap_or_default(),
+                        course.time_text.clone().unwrap_or_default()
+                    );
+                }
+            }
+            Ok(true)
+        }
+        ElectCommand::Take {
+            account,
+            device,
+            round,
+            course,
+            yes,
+        } => {
+            if !yes && !confirm(&format!("确认选课 course={course} round={round}?"))? {
+                println!("已取消。");
+                return Ok(true);
+            }
+            let client = eas_client(account, device).await?;
+            let outcome = client.elect_take(&round, &course).await?;
+            if json {
+                println!("{}", serde_json::to_string(&outcome)?);
+            } else if outcome.ok {
+                println!("选课成功：{}", outcome.message);
+            } else {
+                println!(
+                    "选课失败（{}）：{}",
+                    outcome.code.clone().unwrap_or_default(),
+                    outcome.message
+                );
+            }
+            Ok(true)
+        }
+        ElectCommand::Drop {
+            account,
+            device,
+            round,
+            course,
+            yes,
+        } => {
+            if !yes && !confirm(&format!("确认退课 course={course} round={round}?"))? {
+                println!("已取消。");
+                return Ok(true);
+            }
+            let client = eas_client(account, device).await?;
+            let outcome = client.elect_drop(&round, &course).await?;
+            if json {
+                println!("{}", serde_json::to_string(&outcome)?);
+            } else if outcome.ok {
+                println!("退课成功：{}", outcome.message);
+            } else {
+                println!(
+                    "退课失败（{}）：{}",
+                    outcome.code.clone().unwrap_or_default(),
+                    outcome.message
+                );
+            }
+            Ok(true)
+        }
+        ElectCommand::Grab {
+            account,
+            device,
+            round,
+            course,
+            keyword,
+            interval,
+            minutes,
+            dry_run,
+            yes,
+        } => {
+            run_elect_grab(
+                account, device, round, course, keyword, interval, minutes, dry_run, yes, json,
+            )
+            .await?;
+            Ok(true)
+        }
+    }
+}
+
+/// 抢课主循环：轮询课程列表，目标课程一有名额就提交，成功即停。
+#[allow(clippy::too_many_arguments)]
+async fn run_elect_grab(
+    account: String,
+    device: Option<String>,
+    round: String,
+    course_args: Vec<String>,
+    keyword: Option<String>,
+    interval: Option<u64>,
+    minutes: Option<u64>,
+    dry_run: bool,
+    yes: bool,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut targets: Vec<String> = Vec::new();
+    for raw in &course_args {
+        for part in raw.split(',') {
+            let part = part.trim();
+            if part.is_empty() {
+                continue;
+            }
+            targets.push(part.to_string());
+        }
+    }
+    if targets.is_empty() && keyword.is_none() {
+        eprintln!("请至少给一个 --course 或 --keyword。");
+        return Ok(());
+    }
+    let interval = interval.unwrap_or(800).max(200);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(minutes.unwrap_or(60) * 60);
+
+    let plan = format!(
+        "轮次 {round}，目标课程 {:?}，关键词 {:?}，间隔 {interval}ms，时长 {} 分钟，演练={dry_run}",
+        targets,
+        keyword,
+        minutes.unwrap_or(60)
+    );
+    if !yes && !dry_run && !confirm(&format!("开始抢课？{plan}"))? {
+        println!("已取消。");
+        return Ok(());
+    }
+    log_line(json, &format!("开始抢课：{plan}"));
+
+    let client = eas_client(account, device).await?;
+    let mut skip: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut attempts: u64 = 0;
+    let mut round_no: u64 = 0;
+
+    while std::time::Instant::now() < deadline {
+        round_no += 1;
+        let courses = match client.elect_courses(&round, keyword.as_deref()).await {
+            Ok(courses) => courses,
+            Err(error) => {
+                log_line(json, &format!("[{round_no}] 拉取课程失败：{error}"));
+                sleep_jitter(interval).await;
+                continue;
+            }
+        };
+        let mut picked: Vec<zzu_cas::ElectCourse> = courses
+            .into_iter()
+            .filter(|item| {
+                if !targets.is_empty() {
+                    targets.contains(&item.id)
+                } else {
+                    true
+                }
+            })
+            .filter(|item| !skip.contains(&item.id))
+            .collect();
+        picked.retain(|item| !item.chosen);
+        for course in &picked {
+            if course.conflict {
+                skip.insert(course.id.clone());
+                log_line(
+                    json,
+                    &format!("[{}] {} {} 时间冲突，跳过", course.id, course.name, ""),
+                );
+            }
+        }
+        let ready: Vec<zzu_cas::ElectCourse> = picked
+            .iter()
+            .filter(|item| !item.conflict && item.has_seat())
+            .cloned()
+            .collect();
+        if ready.is_empty() {
+            if round_no.is_multiple_of(20) {
+                let brief = picked
+                    .iter()
+                    .map(|item| {
+                        format!(
+                            "{}({})",
+                            item.name,
+                            item.remaining()
+                                .map_or("?".to_string(), |left| left.to_string())
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("、");
+                log_line(json, &format!("[{round_no}] 暂无名额：{brief}"));
+            }
+            sleep_jitter(interval).await;
+            continue;
+        }
+        for course in ready {
+            if dry_run {
+                log_line(
+                    json,
+                    &format!(
+                        "[演练] 可以抢：{} {} 余 {}",
+                        course.id,
+                        course.name,
+                        course.remaining().unwrap_or(0)
+                    ),
+                );
+                skip.insert(course.id.clone());
+                continue;
+            }
+            attempts += 1;
+            match client.elect_take(&round, &course.id).await {
+                Ok(outcome) if outcome.ok => {
+                    log_line(
+                        json,
+                        &format!("抢到：{} {}（{}）", course.id, course.name, outcome.message),
+                    );
+                    return Ok(());
+                }
+                Ok(outcome) => {
+                    let message = outcome.message.clone();
+                    if message.contains("已选") || message.contains("重复") {
+                        log_line(
+                            json,
+                            &format!("{} 已在选中，视为成功：{message}", course.id),
+                        );
+                        return Ok(());
+                    }
+                    if message.contains("冲突") {
+                        skip.insert(course.id.clone());
+                        log_line(json, &format!("{} 时间冲突，跳过：{message}", course.id));
+                    } else {
+                        log_line(
+                            json,
+                            &format!(
+                                "[{}] {} 抢课未成功（{}）：{message}",
+                                round_no,
+                                course.id,
+                                outcome.code.clone().unwrap_or_default()
+                            ),
+                        );
+                    }
+                }
+                Err(error) => {
+                    log_line(
+                        json,
+                        &format!("[{}] {} 请求失败：{error}", round_no, course.id),
+                    );
+                }
+            }
+        }
+        sleep_jitter(interval).await;
+    }
+    log_line(
+        json,
+        &format!("到时仍未抢到（共提交 {attempts} 次）。可以调大 --minutes 或缩小间隔再试。"),
+    );
+    Ok(())
+}
+
+async fn sleep_jitter(interval: u64) {
+    let jitter = (interval as f64 * 0.15 * rand_unit()) as u64;
+    tokio::time::sleep(std::time::Duration::from_millis(interval + jitter)).await;
+}
+
+fn rand_unit() -> f64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|value| value.subsec_nanos())
+        .unwrap_or(0);
+    f64::from(nanos % 1000) / 1000.0
+}
+
+fn log_line(json: bool, message: &str) {
+    if json {
+        println!("{}", serde_json::json!({"ok": true, "log": message}));
+    } else {
+        println!("{message}");
+    }
+}
+
+fn confirm(prompt: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    use std::io::Write;
+    print!("{prompt} [y/N] ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(matches!(line.trim(), "y" | "Y" | "yes" | "YES"))
 }
 
 #[cfg(target_os = "linux")]

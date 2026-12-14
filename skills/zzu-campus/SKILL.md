@@ -65,6 +65,12 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 
 - `card balance`：卡余额，`--json` 返回 `{"ok":true,"action":"balance","balance":123.45}`。
 - `card energy [--room 12-301]`：宿舍电量与电费；不给 `--room` 时用校园卡绑定的默认房间。返回 `room/roomName/remainingEnergy/unitPrice/electricityBalance/cardBalance/status`。
+- `eas elect probe [--account 学号]`：选课链路自检（CAS→学生端→JWT→学生 id→服务器时间）。
+- `eas elect rounds`：当前开放的选课轮次（id/名称/起止/状态）。
+- `eas elect courses --round ID [--keyword K] [--free]`：本轮课程与余量（capacity/selected/remaining/timeText/conflict/chosen）。
+- `eas elect mine --round ID`：本轮已选课程。
+- `eas elect take --round ID --course 教学班ID [--yes]` / `eas elect drop ...`：选课 / 退课（两步：预检 → 提交 → 轮询结果）。
+- `eas elect grab --round ID (--course ID,... | --keyword K) [--interval ms] [--minutes N] [--dry-run] [--yes]`：抢课循环，一有名额立即提交，成功即停；`--dry-run` 只演练不发请求。
 - `card rooms [--parent <编号>]`：逐层列出楼栋 → 楼层 → 房间，返回 `{编号: 名称}`；确定房间号后再查电量或充值。
 - `card bill --from YYYY-MM-DD --to YYYY-MM-DD [--kind consumption|recharge|subsidy] [--page N] [--size N]`：账单流水。上游不返回总数，返回条数少于 `--size` 即末页。
 - `card code`：在线校园码（动态付款码）。**输出含实时支付凭据**，只回显给用户本人，不要写进日志、提交或聊天记录；默认 60 秒刷新。
