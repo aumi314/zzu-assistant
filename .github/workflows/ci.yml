@@ -46,18 +46,24 @@ jobs:
       - name: Install Linux build dependencies
         if: matrix.os == 'linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            build-essential \
-            curl \
-            wget \
-            file \
-            libxdo-dev \
-            libdbus-1-dev \
-            libssl-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev
+          # 镜像偶发抽风（404/超时）时重试三次，别让一次 apt 抖动判死整条流水线。
+          sudo apt-get update -o Acquire::Retries=5
+          for attempt in 1 2 3; do
+            sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 \
+              libwebkit2gtk-4.1-dev \
+              build-essential \
+              curl \
+              wget \
+              file \
+              libxdo-dev \
+              libdbus-1-dev \
+              libssl-dev \
+              libayatana-appindicator3-dev \
+              librsvg2-dev && break
+            echo "apt attempt ${attempt} failed, retrying in 15s"
+            sleep 15
+          done
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
 
       - name: Install Rust target
         shell: bash
@@ -115,18 +121,24 @@ jobs:
       - name: Install Linux build dependencies
         if: matrix.os == 'linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev \
-            build-essential \
-            curl \
-            wget \
-            file \
-            libxdo-dev \
-            libdbus-1-dev \
-            libssl-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev
+          # 镜像偶发抽风（404/超时）时重试三次，别让一次 apt 抖动判死整条流水线。
+          sudo apt-get update -o Acquire::Retries=5
+          for attempt in 1 2 3; do
+            sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 \
+              libwebkit2gtk-4.1-dev \
+              build-essential \
+              curl \
+              wget \
+              file \
+              libxdo-dev \
+              libdbus-1-dev \
+              libssl-dev \
+              libayatana-appindicator3-dev \
+              librsvg2-dev && break
+            echo "apt attempt ${attempt} failed, retrying in 15s"
+            sleep 15
+          done
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
 
       - name: Install Rust target
         shell: bash
