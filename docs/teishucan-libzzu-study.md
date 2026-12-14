@@ -383,3 +383,22 @@ CAS(idToken) → https://jwxt.zzu.edu.cn/student/sso/login
 - **验证状态**：2026-12-14 用真号跑通「CAS→学生端→JWT→学生 id→服务器时间」，`open-turns` 返回空（非选课期）；写路径只能按 SPA 反推字段实现，需在窗口期实测。
 - 实现：`crates/zzu-cas/src/elect.rs`（`EasClient::{elect_probe, elect_rounds, elect_courses, elect_mine, elect_take, elect_drop}`）；CLI `eas elect {probe,rounds,courses,mine,take,drop,grab}`。
 
+## 11. 图书馆座位预约（2026-12-14 实测）
+
+- 站点：`http://order.lib.zzu.edu.cn`（图书馆空间预约，H5 前端 `h5/index.html#/...`，接口前缀 `/v4/`）。
+- **加密**：请求体 `{"aesjson": <base64>}`（`/v4/login/user` 例外，明文 `{"cas": code}`）；响应 `data` 字段可能是 base64 密文。算法 AES-128-CBC / PKCS7，IV `ZZWBKJ_ZHIHUAWEI`，key = `YYYYMMDD` + 其反串（当天日期，18 位中取 16 字节）。
+- **登录链**（必须手工维护 cookie，否则死循环 302）：
+  1. `GET /v4/login/cas` → 302 `https://cas.s.zzu.edu.cn/cas/a/login?service=http%3A%2F%2Forder.lib.zzu.edu.cn%2Fv4%2Flogin%2Fcas`，带 `Cookie: X-Id-Token=<CAS token>` + `X-Id-Token`，并记下 `Set-Cookie: PHPSESSID`；
+  2. CAS 回跳 `.../v4/login/cas` → 302 `http://order.lib.zzu.edu.cn/h5/index.html#/cas/?cas=<32hex>`；
+  3. `POST /v4/login/user {"cas": code}` → 顶层 `member.token` 即站点令牌（`member` 缺失说明 code 已用过或已过期）。
+- 之后所有请求带 `Authorization: bearer<token>`（无空格）、`X-Requested-With: XMLHttpRequest`。
+- 端点（均已实测）：
+  - `POST /v4/index/peizhi` → 配置（`login:4`、`cas_url`、`change_seat` 等），AES 密文；
+  - `POST /v4/space/premises` / `areas` / `list`（座位表）/ `slots`（时段）；
+  - `POST /v4/member/collect`：`type=1` 是**收藏**（`space_id/space_name/area_id/segment`，无预约 id），`type=2` 空，`type=3` 报 201；
+  - `POST /v4/member/collecttime`：可约日期与时段；
+  - `POST /v4/space/submit {"space_id","segment","day"}`：下单，成功返回 `code 0`；
+  - `POST /v4/space/cancel {"id": <预约 id>}`：取消。
+- **未解**：「我的已约座位」列表端点未找到（`collect` 只回收藏，`/v4/space/appointment` 等 12 条猜测路径全是 SPA 200 空体）；H5 的已约卡片由前端状态渲染，取消需要该 id。当前实现以「下单返回」与 H5 页面为准。
+- 规则：预约后须当日 08:00 前入馆签到，否则记违约；`space_id` 是座位主键（如 5071），`space_name` 是房间内编号（如 `002`）。
+- 实现：`crates/zzu-cas/src/seat.rs`（`SeatClient`：`premises/areas/slots/seats/favorites/book/cancel`）；CLI `seat {premises,areas,slots,seats,bookings,book,cancel}`；MCP 7 个 `zzu_seat_*` 工具（写操作需 `confirm=true`）。

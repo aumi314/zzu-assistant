@@ -1,6 +1,6 @@
 # zzu-assistant · 郑大助手
 
-在 macOS、Windows 和 Linux 上检查、恢复郑大校园网认证，查看账号下的在线终端，并管理郑大统一身份认证（CAS）下的校园卡与电控账务、教务（课表 / 成绩 / 成绩单 / 考试 / 空教室 / 培养方案）、校园邮箱、图书馆借阅与各业务系统的免登录跳转；同时以**命令行 + JSON** 的形式向 AI Agent（Claude Code、Codex、Cursor 等）开放这些能力，让模型可以直接查询网络状态、恢复认证、注销会话、枚举运营商选项、查余额与账单。这是个人开源项目，与郑州大学官方无隶属关系。
+在 macOS、Windows 和 Linux 上检查、恢复郑大校园网认证，查看账号下的在线终端，并管理郑大统一身份认证（CAS）下的校园卡与电控账务、教务（课表 / 成绩 / 成绩单 / 考试 / 空教室 / 培养方案）、校园邮箱、图书馆借阅与座位预约、各业务系统的免登录跳转；同时以**命令行 + JSON** 的形式向 AI Agent（Claude Code、Codex、Cursor 等）开放这些能力，让模型可以直接查询网络状态、恢复认证、注销会话、枚举运营商选项、查余额与账单。这是个人开源项目，与郑州大学官方无隶属关系。
 
 > 设计取向：**电脑端面向 AI 接入与自动化**（CLI / 结构化 JSON / 语义化退出码），**图形与交互面向人**（桌面端的托盘与自动重连、后续手机端）。核心协议只写一次，两端共用。
 
@@ -74,6 +74,9 @@ zzu-campus eas elect courses --account 2021000101 --round 1 --keyword 高等数�
 zzu-campus eas elect mine    --account 2021000101 --round 1   # 本轮已选
 zzu-campus eas elect take    --account 2021000101 --round 1 --course 12345 --yes      # 选课
 zzu-campus eas elect grab    --account 2021000101 --round 1 --keyword 毛概 --interval 600 --minutes 120  # 抢课
+zzu-campus seat premises --account 2021000101 --day 2026-12-15   # 各馆剩余座位
+zzu-campus seat seats    --account 2021000101 --area 3 --day 2026-12-15 --free  # 某房间空闲座位
+zzu-campus seat book     --account 2021000101 --seat 5071 --segment 1924261 --day 2026-12-15 --yes  # 真下单
 
 # 邮箱（复用 CAS 会话换取邮箱 sid）
 zzu-campus mail unread --account 2021000101               # 未读数
@@ -212,7 +215,7 @@ cargo tauri build
 - `crates/campus`（`zzu-campus`）：校园网协议核心，分 `portal`（门户探测与 `a41.js` 解析）、`crypto`（XOR 查询编码）、`session`（重定向会话解析）、`client`（探测/登录/下线/运营商/在线终端）、`self_service`（`/Self` 自助服务，郑大未部署该路由，保留备将来）。
 - `crates/zzu-cas`：郑州大学统一身份认证（CAS）客户端 —— RSA 加密登录、短信多因素认证（MFA）、设备信任、令牌管理与个人信息；`ecard`（校园卡余额、楼栋房间树、电量、账单、校园码、电费充值）、`eas` + `classroom` + `plan`（学期、课表、成绩、考试、空教室、培养方案、成绩单渲染）、`mail`（Coremail 未读、列表、读信、附件、发信）、`library`（uaslib 票据与 findlib 会话、借阅历史与统计）、`sso`（九类业务系统免登录地址）、`cashier`（网页充值下单、收银台渠道与支付动作）、`crypto`（SM2/SM4 报文加密）。
 - `crates/cli`（`zzu-campus-cli`）：`zzu-campus` 命令行，含 `--json` 与语义化退出码；`ac`、`card`、`eas`、`mail`、`library`、`sports`、`sso`、`devices` 子命令对接统一身份认证、校园卡、教务、邮箱、图书馆与门户在线会话。
-- `crates/zzu-mcp`（`zzu-campus-mcp`）：stdio MCP 服务器，把手写 JSON-RPC 2.0 的 `initialize` / `ping` / `tools/list` / `tools/call` 暴露给 AI Agent；14 个只读工具，复用 CLI 的会话存档，不注册任何扣款或发信操作。
+- `crates/zzu-mcp`（`zzu-campus-mcp`）：stdio MCP 服务器，把手写 JSON-RPC 2.0 的 `initialize` / `ping` / `tools/list` / `tools/call` 暴露给 AI Agent；21 个工具（14 个只读 + 7 个座位预约相关），复用 CLI 的会话存档，不注册任何扣款、发信或选课写操作；座位下单与取消必须显式 `confirm=true`。
 - `src-tauri`：Tauri 2 桌面端（托盘、自动重连、开机自启，以及运营商、在线设备、统一认证、校园卡、教务、空教室、培养方案、成绩单、邮箱、借阅、服务共十二个面板）与静态 UI。
 - `third_party/libzzu`：上游 [Illustar0/libzzu](https://github.com/Illustar0/libzzu) 的只读源码快照（MIT OR Apache-2.0，`v0.8.1` / `2f9428b`），仅作协议参照，已从工作区排除、不参与构建；详见 [`third_party/libzzu/VENDOR.md`](third_party/libzzu/VENDOR.md)。
 

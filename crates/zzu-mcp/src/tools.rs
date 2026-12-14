@@ -138,6 +138,114 @@ pub fn definitions() -> Vec<Value> {
             }),
         ),
         tool(
+            "zzu_seat_premises",
+            "图书馆座位预约：列出场馆（总座位、空闲数）。日期缺省今天。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "account": account,
+                    "device": device,
+                    "day": { "type": "string", "description": "日期 YYYY-MM-DD，缺省今天" }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "zzu_seat_areas",
+            "图书馆座位预约：列出某场馆下的房间（楼层、总座位、空闲数）。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "account": account,
+                    "device": device,
+                    "premises": { "type": "string", "description": "场馆 ID，见 zzu_seat_premises" },
+                    "day": { "type": "string", "description": "日期 YYYY-MM-DD，缺省今天" }
+                },
+                "required": ["premises"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "zzu_seat_slots",
+            "图书馆座位预约：列出房间可预约时段的 segment（下单必需）。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "account": account,
+                    "device": device,
+                    "area": { "type": "string", "description": "房间 ID，见 zzu_seat_areas" }
+                },
+                "required": ["area"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "zzu_seat_seats",
+            "图书馆座位预约：列出房间在某时段可用的座位。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "account": account,
+                    "device": device,
+                    "area": { "type": "string", "description": "房间 ID" },
+                    "day": { "type": "string", "description": "日期 YYYY-MM-DD，缺省今天" },
+                    "start": { "type": "string", "description": "开始时间 HH:MM，默认 07:30" },
+                    "end": { "type": "string", "description": "结束时间 HH:MM，默认 22:30" }
+                },
+                "required": ["area"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "zzu_seat_bookings",
+            "图书馆座位预约：列出收藏与已约的座位（id 非空才是真实预约）。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "account": account,
+                    "device": device,
+                    "day": { "type": "string", "description": "日期 YYYY-MM-DD，缺省今天" },
+                    "start": { "type": "string", "description": "开始时间 HH:MM，默认 07:30" },
+                    "end": { "type": "string", "description": "结束时间 HH:MM，默认 22:30" }
+                },
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "zzu_seat_book",
+            "图书馆座位预约：提交预约。必须带 confirm=true 才会真正下单；缺省只做参数校验。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "account": account,
+                    "device": device,
+                    "seat": { "type": "string", "description": "座位 ID，见 zzu_seat_seats" },
+                    "segment": { "type": "string", "description": "时段 segment，见 zzu_seat_slots" },
+                    "day": { "type": "string", "description": "日期 YYYY-MM-DD，缺省明天" },
+                    "start": { "type": "string", "description": "开始时间 HH:MM，默认 07:30" },
+                    "end": { "type": "string", "description": "结束时间 HH:MM，默认 22:30" },
+                    "confirm": { "type": "boolean", "description": "确认下单" }
+                },
+                "required": ["seat", "segment"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
+            "zzu_seat_cancel",
+            "图书馆座位预约：取消预约。必须带 confirm=true。",
+            json!({
+                "type": "object",
+                "properties": {
+                    "account": account,
+                    "device": device,
+                    "id": { "type": "string", "description": "预约 ID" },
+                    "confirm": { "type": "boolean", "description": "确认取消" }
+                },
+                "required": ["id"],
+                "additionalProperties": false
+            }),
+        ),
+        tool(
             "zzu_sso_list",
             "列出可单点登录的业务系统；withUrls=true 时同时生成免登录地址（邮箱需要联网换票据）。",
             json!({
@@ -219,6 +327,71 @@ pub async fn call(name: &str, args: &Value) -> Result<Value, String> {
                 .await
                 .map_err(text)?;
             to_value(history)
+        }
+        "zzu_seat_premises" => {
+            let client = seat_client(args).await?;
+            let day = arg_str(args, "day").unwrap_or_else(zzu_cas::today);
+            to_value(client.premises(&day).await.map_err(text)?)
+        }
+        "zzu_seat_areas" => {
+            let client = seat_client(args).await?;
+            let premises =
+                arg_str(args, "premises").ok_or_else(|| "缺少参数 premises".to_owned())?;
+            let day = arg_str(args, "day").unwrap_or_else(zzu_cas::today);
+            to_value(client.areas(&premises, &day).await.map_err(text)?)
+        }
+        "zzu_seat_slots" => {
+            let client = seat_client(args).await?;
+            let area = arg_str(args, "area").ok_or_else(|| "缺少参数 area".to_owned())?;
+            to_value(client.slots(&area).await.map_err(text)?)
+        }
+        "zzu_seat_seats" => {
+            let client = seat_client(args).await?;
+            let area = arg_str(args, "area").ok_or_else(|| "缺少参数 area".to_owned())?;
+            let day = arg_str(args, "day").unwrap_or_else(zzu_cas::today);
+            let start = arg_str(args, "start").unwrap_or_else(|| "07:30".to_owned());
+            let end = arg_str(args, "end").unwrap_or_else(|| "22:30".to_owned());
+            to_value(
+                client
+                    .seats(&area, &day, &start, &end)
+                    .await
+                    .map_err(text)?,
+            )
+        }
+        "zzu_seat_bookings" => {
+            let client = seat_client(args).await?;
+            let day = arg_str(args, "day").unwrap_or_else(zzu_cas::today);
+            let start = arg_str(args, "start").unwrap_or_else(|| "07:30".to_owned());
+            let end = arg_str(args, "end").unwrap_or_else(|| "22:30".to_owned());
+            to_value(client.bookings(&day, &start, &end).await.map_err(text)?)
+        }
+        "zzu_seat_book" => {
+            let reservation = zzu_cas::SeatReservation {
+                seat_id: arg_str(args, "seat").ok_or_else(|| "缺少参数 seat".to_owned())?,
+                segment: arg_str(args, "segment").ok_or_else(|| "缺少参数 segment".to_owned())?,
+                day: arg_str(args, "day").unwrap_or_else(zzu_cas::tomorrow),
+                start: arg_str(args, "start").unwrap_or_else(|| "07:30".to_owned()),
+                end: arg_str(args, "end").unwrap_or_else(|| "22:30".to_owned()),
+            };
+            if !arg_bool(args, "confirm").unwrap_or(false) {
+                return Ok(json!({
+                    "booked": false,
+                    "requiresConfirmation": true,
+                    "reservation": reservation
+                }));
+            }
+            let client = seat_client(args).await?;
+            client.reserve(&reservation).await.map_err(text)?;
+            Ok(json!({ "booked": true, "reservation": reservation }))
+        }
+        "zzu_seat_cancel" => {
+            let id = arg_str(args, "id").ok_or_else(|| "缺少参数 id".to_owned())?;
+            if !arg_bool(args, "confirm").unwrap_or(false) {
+                return Ok(json!({ "cancelled": false, "requiresConfirmation": true, "id": id }));
+            }
+            let client = seat_client(args).await?;
+            client.cancel(&id).await.map_err(text)?;
+            Ok(json!({ "cancelled": true, "id": id }))
         }
         "zzu_sso_list" => sso(args).await,
         other => Err(format!("未知工具：{other}")),
@@ -305,6 +478,12 @@ async fn sso(args: &Value) -> Result<Value, String> {
         }
     }
     Ok(json!({ "services": items }))
+}
+
+async fn seat_client(args: &Value) -> Result<zzu_cas::SeatClient, String> {
+    let client = zzu_cas::SeatClient::new(cas_client(args).await?);
+    client.login().await.map_err(text)?;
+    Ok(client)
 }
 
 async fn eas_client(args: &Value) -> Result<zzu_cas::EasClient, String> {
@@ -427,7 +606,7 @@ mod tests {
     #[test]
     fn every_tool_has_a_name_and_schema() {
         let tools = definitions();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 21);
         let mut names: Vec<&str> = Vec::new();
         for entry in &tools {
             let name = entry.get("name").and_then(Value::as_str).expect("name");
@@ -444,7 +623,7 @@ mod tests {
         }
         names.sort_unstable();
         names.dedup();
-        assert_eq!(names.len(), 14, "工具名不能重复");
+        assert_eq!(names.len(), 21, "工具名不能重复");
     }
 
     #[test]

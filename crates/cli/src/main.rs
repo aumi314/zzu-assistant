@@ -80,6 +80,11 @@ enum Command {
         #[command(subcommand)]
         command: LibraryCommand,
     },
+    #[command(about = "图书馆座位：场馆、房间、时段、座位、预约与取消（默认只校验不下单）")]
+    Seat {
+        #[command(subcommand)]
+        command: SeatCommand,
+    },
     #[command(about = "体育场馆：查询空闲时段与预约（默认只校验不下单）")]
     Sports {
         #[command(subcommand)]
@@ -599,6 +604,97 @@ enum LibraryCommand {
 }
 
 #[derive(Subcommand)]
+enum SeatCommand {
+    #[command(about = "场馆/楼栋列表（含总座位与空闲数）")]
+    Premises {
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+        #[arg(long, help = "日期 YYYY-MM-DD，缺省为今天")]
+        day: Option<String>,
+    },
+    #[command(about = "某场馆下的房间列表")]
+    Areas {
+        #[arg(long, help = "场馆 ID，见 seat premises")]
+        premises: String,
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+        #[arg(long, help = "日期 YYYY-MM-DD，缺省为今天")]
+        day: Option<String>,
+    },
+    #[command(about = "某房间可预约时段的 segment（下单必需）")]
+    Slots {
+        #[arg(long, help = "房间 ID，见 seat areas")]
+        area: String,
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+    },
+    #[command(about = "某房间在某时段的座位")]
+    Seats {
+        #[arg(long, help = "房间 ID，见 seat areas")]
+        area: String,
+        #[arg(long, help = "日期 YYYY-MM-DD，缺省为今天")]
+        day: Option<String>,
+        #[arg(long, default_value = "07:30", help = "开始时间 HH:MM")]
+        start: String,
+        #[arg(long, default_value = "22:30", help = "结束时间 HH:MM")]
+        end: String,
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+    },
+    #[command(about = "当前预约")]
+    Bookings {
+        #[arg(long, help = "日期 YYYY-MM-DD，缺省为今天")]
+        day: Option<String>,
+        #[arg(long, default_value = "07:30", help = "开始时间 HH:MM")]
+        start: String,
+        #[arg(long, default_value = "22:30", help = "结束时间 HH:MM")]
+        end: String,
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+    },
+    #[command(about = "提交预约（不加 --yes 只校验，不真正下单）")]
+    Book {
+        #[arg(long, help = "座位 ID，见 seat seats")]
+        seat: String,
+        #[arg(long, help = "时段 segment，见 seat slots")]
+        segment: String,
+        #[arg(long, help = "日期 YYYY-MM-DD，缺省为明天")]
+        day: Option<String>,
+        #[arg(long, default_value = "07:30", help = "开始时间 HH:MM")]
+        start: String,
+        #[arg(long, default_value = "22:30", help = "结束时间 HH:MM")]
+        end: String,
+        #[arg(long, help = "确实提交预约")]
+        yes: bool,
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+    },
+    #[command(about = "取消预约")]
+    Cancel {
+        #[arg(long, help = "预约 ID，见 seat bookings")]
+        id: String,
+        #[arg(long, help = "确实取消")]
+        yes: bool,
+        #[arg(long, help = "学号")]
+        account: String,
+        #[arg(long, help = "设备 ID，缺省为本机标识")]
+        device: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
 enum SsoCommand {
     #[command(about = "列出可跳转的业务系统")]
     List,
@@ -658,6 +754,9 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
     if let Command::Sports { command } = args.command {
         return run_sports(command, json).await;
     }
+    if let Command::Seat { command } = args.command {
+        return run_seat(command, json).await;
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let interface = args.interface.as_deref();
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -688,6 +787,7 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
         Command::Sso { .. } => unreachable!("Sso 已在前面返回"),
         Command::Library { .. } => unreachable!("Library 已在前面返回"),
         Command::Sports { .. } => unreachable!("Sports 已在前面返回"),
+        Command::Seat { .. } => unreachable!("Seat 已在前面返回"),
         #[cfg(target_os = "linux")]
         Command::Watch | Command::EncryptCredential { .. } => None,
     };
@@ -2021,6 +2121,216 @@ async fn run_library(
         }
     }
     Ok(true)
+}
+
+async fn run_seat(command: SeatCommand, json: bool) -> Result<bool, Box<dyn std::error::Error>> {
+    match command {
+        SeatCommand::Premises {
+            account,
+            device,
+            day,
+        } => {
+            let client = seat_client(account, device).await?;
+            let day = day.unwrap_or_else(zzu_cas::today);
+            let premises = client.premises(&day).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&premises)?);
+            } else {
+                println!("{day} 的场馆（共 {} 个）：", premises.len());
+                for item in &premises {
+                    println!(
+                        "  {:<6} {:<16} 总 {} 空闲 {}",
+                        item.id, item.name, item.total, item.free
+                    );
+                }
+            }
+        }
+        SeatCommand::Areas {
+            premises,
+            account,
+            device,
+            day,
+        } => {
+            let client = seat_client(account, device).await?;
+            let day = day.unwrap_or_else(zzu_cas::today);
+            let areas = client.areas(&premises, &day).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&areas)?);
+            } else if areas.is_empty() {
+                println!("该场馆没有可选房间。");
+            } else {
+                for item in &areas {
+                    println!(
+                        "  {:<6} {:<20} {} 总 {} 空闲 {}",
+                        item.id, item.name, item.storey, item.total, item.free
+                    );
+                }
+            }
+        }
+        SeatCommand::Slots {
+            area,
+            account,
+            device,
+        } => {
+            let client = seat_client(account, device).await?;
+            let slots = client.slots(&area).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&slots)?);
+            } else if slots.is_empty() {
+                println!("没有可预约时段。");
+            } else {
+                for slot in &slots {
+                    let state = if slot.open { "可约" } else { "已满" };
+                    println!(
+                        "  segment {}  {}–{}  {}",
+                        slot.id, slot.start, slot.end, state
+                    );
+                }
+            }
+        }
+        SeatCommand::Seats {
+            area,
+            day,
+            start,
+            end,
+            account,
+            device,
+        } => {
+            let client = seat_client(account, device).await?;
+            let day = day.unwrap_or_else(zzu_cas::today);
+            let seats = client.seats(&area, &day, &start, &end).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&seats)?);
+            } else if seats.is_empty() {
+                println!("该时段没有空闲座位。");
+            } else {
+                println!("{day} {start}–{end} 空闲座位（共 {} 个）：", seats.len());
+                for seat in &seats {
+                    println!("  {:<8} {:<10} {}", seat.id, seat.no, seat.area_name);
+                }
+            }
+        }
+        SeatCommand::Bookings {
+            day,
+            start,
+            end,
+            account,
+            device,
+        } => {
+            let client = seat_client(account, device).await?;
+            let day = day.unwrap_or_else(zzu_cas::today);
+            let bookings = client.bookings(&day, &start, &end).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&bookings)?);
+            } else if bookings.is_empty() {
+                println!("{day} 没有预约，也没有收藏的座位。");
+            } else {
+                for booking in &bookings {
+                    if booking.id.is_empty() {
+                        println!(
+                            "  收藏  座位 {}（id {}）  {}  日期码 {}",
+                            booking.seat_no, booking.seat_id, booking.area_name, booking.day_code
+                        );
+                    } else {
+                        println!(
+                            "  预约 {}  座位 {}（id {}）  {}  日期码 {}",
+                            booking.id,
+                            booking.seat_no,
+                            booking.seat_id,
+                            booking.area_name,
+                            booking.day_code
+                        );
+                    }
+                }
+            }
+        }
+        SeatCommand::Book {
+            seat,
+            segment,
+            day,
+            start,
+            end,
+            yes,
+            account,
+            device,
+        } => {
+            let reservation = zzu_cas::SeatReservation {
+                seat_id: seat,
+                segment,
+                day: day.unwrap_or_else(zzu_cas::tomorrow),
+                start,
+                end,
+            };
+            if json && !yes {
+                println!("{}", serde_json::to_string_pretty(&reservation)?);
+                println!("未提交：加 --yes 才会真正下单。");
+                return Ok(true);
+            }
+            if !yes {
+                println!(
+                    "将预约座位 {}，{} {}–{}（segment {}）。确认无误后加 --yes 提交。",
+                    reservation.seat_id,
+                    reservation.day,
+                    reservation.start,
+                    reservation.end,
+                    reservation.segment
+                );
+                return Ok(true);
+            }
+            let client = seat_client(account, device).await?;
+            client.reserve(&reservation).await?;
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string(&json!({ "booked": true, "reservation": reservation }))?
+                );
+            } else {
+                println!(
+                    "预约成功：座位 {}，{} {}–{}。",
+                    reservation.seat_id, reservation.day, reservation.start, reservation.end
+                );
+            }
+        }
+        SeatCommand::Cancel {
+            id,
+            yes,
+            account,
+            device,
+        } => {
+            if !yes {
+                println!("将取消预约 {id}。确认后加 --yes 提交。");
+                return Ok(true);
+            }
+            let client = seat_client(account, device).await?;
+            client.cancel(&id).await?;
+            if json {
+                println!("{}", serde_json::to_string(&json!({ "cancelled": id }))?);
+            } else {
+                println!("已取消预约 {id}。");
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// 完成统一身份认证并返回座位预约客户端。
+async fn seat_client(
+    account: String,
+    device: Option<String>,
+) -> Result<zzu_cas::SeatClient, Box<dyn std::error::Error>> {
+    if let Ok(token) = std::env::var("ZZU_SEAT_TOKEN")
+        && !token.trim().is_empty()
+    {
+        let cas =
+            zzu_cas::CasClient::new(account, String::new(), device.unwrap_or_else(hostname_id))?;
+        let client = zzu_cas::SeatClient::new(cas);
+        client.set_token(token.trim().to_owned());
+        return Ok(client);
+    }
+    let (cas, _) = cas_login(account, device).await?;
+    let client = zzu_cas::SeatClient::new(cas);
+    client.login().await?;
+    Ok(client)
 }
 
 /// 完成统一身份认证并返回图书馆客户端。

@@ -20,6 +20,7 @@ mod mail;
 mod models;
 mod plan;
 mod portrait;
+mod seat;
 mod sports;
 mod sso;
 mod transcript;
@@ -48,6 +49,9 @@ pub use mail::{
 pub use models::{MfaStatus, PersonalInfo, SmsChallenge, Tokens};
 pub use plan::{PlanCourse, PlanModule, ProgramCompletion, completion_summary};
 pub use portrait::Portrait;
+pub use seat::{
+    SeatArea, SeatBooking, SeatClient, SeatItem, SeatPremises, SeatReservation, SeatSlot,
+};
 pub use sports::today as sports_today;
 pub use sports::{Appointment, BookingResult, SportsClient, Venue, WindowCheck};
 pub use sso::{EasApp, Service};
@@ -758,6 +762,17 @@ pub fn today() -> String {
         .unwrap_or_default() as i64
         + 8 * 3600;
     let (year, month, day) = civil_from_days(seconds.div_euclid(86_400));
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// 明天的日期（UTC+8，`YYYY-MM-DD`）。
+pub fn tomorrow() -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default() as i64
+        + 8 * 3600;
+    let (year, month, day) = civil_from_days(seconds.div_euclid(86_400) + 1);
     format!("{year:04}-{month:02}-{day:02}")
 }
 

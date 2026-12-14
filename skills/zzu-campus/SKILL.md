@@ -41,6 +41,10 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 学业预警 / 学籍 / 校历等教务页面 | `zzu-campus eas apps` / `eas app-url <key> --account <账号>` | 否（含会话票据） |
 | 导出统一认证头像 | `zzu-campus ac portrait --account <账号> --out avatar.png` | 是（需登录） |
 | 查邮箱未读 / 收件箱 | `zzu-campus mail unread` / `mail list --page 1` | 是（需登录） |
+| 查图书馆各馆剩余座位 | `zzu-campus seat premises --day YYYY-MM-DD` | 是（需登录） |
+| 查某房间空闲座位 / 时段 | `zzu-campus seat seats --area 3 --day YYYY-MM-DD --free` / `seat slots --area 3` | 是（需登录） |
+| 预约座位（真下单，占违约额度） | `zzu-campus seat book --seat 5071 --segment 1924261 --day YYYY-MM-DD --yes` | 否（有副作用） |
+| 取消预约（需预约 id） | `zzu-campus seat cancel --id 6537425 --yes` | 否（有副作用） |
 | 取网页版邮箱免登录入口 | `zzu-campus mail url --account <账号>` | 否（含会话票据） |
 | 读邮件正文 / 看附件 | `zzu-campus mail read --account <账号> --id <邮件编号> [--out 正文.txt]` | 是（需登录） |
 | 下载附件 | `zzu-campus mail download --account <账号> --id <邮件编号> --attachment <附件编号> [--out 保存路径]` | 是（需登录） |

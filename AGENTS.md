@@ -3,7 +3,7 @@
 - Keep the ZZU campus portal client in `crates/campus` and the headless entry point in `crates/cli`.
 - Keep the unified authentication (CAS) and campus card / payment clients in `crates/zzu-cas`; that crate must stay free of Tauri and UI dependencies.
 - Keep the Tauri app in `src-tauri` and its static frontend in `ui`.
-- Keep the MCP stdio server in `crates/zzu-mcp`; it exposes only read-only tools, reuses the CLI's session archive instead of storing credentials, and must never register money-moving or mail-sending operations.
+- Keep the MCP stdio server in `crates/zzu-mcp`; it exposes only read-only tools, reuses the CLI's session archive instead of storing credentials, and must never register money-moving, mail-sending, course-selection write or unconfirmed booking operations (seat book/cancel require an explicit `confirm=true`).
 - Validate the gateway and use HTTPS for login. Keep credentials in the platform credential store or the service credential directory. Use synthetic credentials in tests and examples. Never persist payment passwords.
 - Money-moving calls must stay two-phase: stage a short-lived ticket, show the amount, then confirm. Treat an unreadable response as "result unknown" and never auto-retry a debit.
 - Verify authentication changes with `cargo test -p zzu-campus -p zzu-campus-cli -p zzu-cas -p zzu-campus-mcp`. Desktop and packaging changes also require `cargo check -p zzu-campus-desktop` and the relevant build or UI verification.
