@@ -693,6 +693,38 @@ button:disabled {
 .grade-meta,
 .exam-meta { color: var(--muted); font-size: 11px; }
 
+.grade-row-toggle {
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.grade-row-toggle:hover { border-color: var(--line-strong); }
+
+.grade-row-toggle:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.grade-row-toggle.expanded { border-color: var(--teal-deep); }
+
+.grade-caret { margin-left: 4px; font-size: 10px; opacity: 0.7; }
+
+.grade-detail {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: 11px;
+}
+
+.grade-detail dt { color: var(--muted); }
+
+.grade-detail dd { margin: 0; }
+
+.grade-detail-empty { grid-column: 1 / -1; color: var(--muted); }
+
 .empty-row {
   padding: 8px 2px;
   color: var(--muted);

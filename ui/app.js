@@ -1002,6 +1002,8 @@
   // ---- 教务（EAS） ----
   const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   let easSemestersLoaded = false;
+  let easSessionCache = [];
+  let easTimetableLoaded = false;
 
   function weekdayName(value) {
     const index = Number(value);
@@ -1032,14 +1034,23 @@
     return `${session.startTime}-${session.endTime}`;
   }
 
-  function renderTimetable(sessions) {
+  function renderTimetable(sessions, weekFilter) {
     elements.easTimetable.innerHTML = '';
-    if (!Array.isArray(sessions) || sessions.length === 0) {
-      appendText(elements.easTimetable, 'li', '没有符合条件的课程。', 'empty-row');
+    const list = Array.isArray(sessions) ? sessions : [];
+    const filtered = weekFilter
+      ? list.filter((session) => Number(session.weekIndex) === Number(weekFilter))
+      : list;
+    if (filtered.length === 0) {
+      appendText(
+        elements.easTimetable,
+        'li',
+        weekFilter ? `第 ${weekFilter} 周没有排课。` : '没有符合条件的课程。',
+        'empty-row'
+      );
       return;
     }
     let currentWeek = null;
-    for (const session of sessions) {
+    for (const session of filtered) {
       if (session.weekIndex !== currentWeek) {
         currentWeek = session.weekIndex;
         appendText(
@@ -1081,6 +1092,30 @@
     }
   }
 
+  function gradeDetailItems(grade) {
+    const items = [];
+    const add = (label, value) => {
+      if (value === null || value === undefined || value === '') {
+        return;
+      }
+      items.push([label, String(value)]);
+    };
+    add('课程代码', grade.courseCode);
+    add('学期', grade.semester);
+    add('学分', typeof grade.credits === 'number' ? String(grade.credits) : grade.credits);
+    add('绩点', typeof grade.gp === 'number' ? grade.gp.toFixed(2) : grade.gp);
+    add('成绩', grade.score);
+    add('修读性质', grade.studyType);
+    add('成绩状态', grade.state);
+    if (typeof grade.passed === 'boolean') {
+      add('是否通过', grade.passed ? '通过' : '未通过');
+    }
+    if (grade.retake) {
+      add('重修', '是');
+    }
+    return items;
+  }
+
   function renderGrades(grades) {
     elements.easGradeList.innerHTML = '';
     if (!Array.isArray(grades) || grades.length === 0) {
@@ -1089,11 +1124,18 @@
     }
     for (const grade of grades) {
       const row = document.createElement('li');
-      row.className = 'grade-row';
+      row.className = 'grade-row grade-row-toggle';
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.setAttribute('aria-expanded', 'false');
       const head = document.createElement('div');
       head.className = 'grade-head';
       appendText(head, 'strong', grade.courseName);
-      appendText(head, 'span', grade.score || '-', 'grade-score');
+      const scoreWrap = document.createElement('span');
+      scoreWrap.className = 'grade-score';
+      appendText(scoreWrap, 'span', grade.score || '-');
+      appendText(scoreWrap, 'span', ' ›', 'grade-caret');
+      head.appendChild(scoreWrap);
       row.appendChild(head);
       const meta = [];
       if (grade.semester) {
@@ -1111,6 +1153,32 @@
       if (meta.length > 0) {
         appendText(row, 'p', meta.join(' · '), 'grade-meta');
       }
+      const detail = document.createElement('dl');
+      detail.className = 'grade-detail';
+      detail.hidden = true;
+      const items = gradeDetailItems(grade);
+      if (items.length === 0) {
+        appendText(detail, 'dd', '这门课没有更多明细。', 'grade-detail-empty');
+      } else {
+        for (const [label, value] of items) {
+          appendText(detail, 'dt', label);
+          appendText(detail, 'dd', value);
+        }
+      }
+      row.appendChild(detail);
+      const toggle = () => {
+        const expanded = detail.hidden;
+        detail.hidden = !expanded;
+        row.classList.toggle('expanded', expanded);
+        row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      };
+      row.addEventListener('click', toggle);
+      row.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          toggle();
+        }
+      });
       elements.easGradeList.appendChild(row);
     }
   }
@@ -1172,23 +1240,53 @@
     }
   }
 
-  elements.easLoadTimetable.addEventListener('click', () => {
+  function loadTimetable() {
     const semester = elements.easSemester.value ? Number(elements.easSemester.value) : null;
     const week = elements.easWeek.value ? Number(elements.easWeek.value) : null;
-    setHint(elements.easTimetableFeedback, '加载中…');
+    setHint(
+      elements.easTimetableFeedback,
+      easTimetableLoaded ? '刷新中…' : '加载中…'
+    );
     withOperation(
-      () => invoke('eas_timetable', { semester, week, experiments: false }),
+      () => invoke('eas_timetable', { semester, week: null, experiments: false }),
       { reportToMain: false }
     )
       .then((sessions) => {
-        renderTimetable(sessions);
+        easSessionCache = Array.isArray(sessions) ? sessions : [];
+        easTimetableLoaded = true;
+        renderTimetable(easSessionCache, week);
         setHint(
           elements.easTimetableFeedback,
-          `${Array.isArray(sessions) ? sessions.length : 0} 条排课`,
+          week
+            ? `${easSessionCache.length} 条排课 · 已筛第 ${week} 周`
+            : `${easSessionCache.length} 条排课`,
           'success'
         );
       })
       .catch((error) => setHint(elements.easTimetableFeedback, readErrorMessage(error), 'error'));
+  }
+
+  elements.easLoadTimetable.addEventListener('click', loadTimetable);
+
+  elements.easWeek.addEventListener('input', () => {
+    if (!easTimetableLoaded) {
+      return;
+    }
+    const raw = elements.easWeek.value.trim();
+    const week = raw ? Number(raw) : null;
+    renderTimetable(easSessionCache, week);
+    setHint(
+      elements.easTimetableFeedback,
+      week ? `已筛第 ${week} 周` : `共 ${easSessionCache.length} 条排课`,
+      'success'
+    );
+  });
+
+  elements.easSemester.addEventListener('change', () => {
+    easSessionCache = [];
+    if (easTimetableLoaded) {
+      loadTimetable();
+    }
   });
 
   elements.easExportIcs.addEventListener('click', () => {

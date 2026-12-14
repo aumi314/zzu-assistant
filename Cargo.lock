@@ -6670,7 +6670,7 @@ dependencies = [
 
 [[package]]
 name = "zzu-campus"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",
@@ -6688,7 +6688,7 @@ dependencies = [
 
 [[package]]
 name = "zzu-campus-cli"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "clap",
  "rpassword",
@@ -6702,7 +6702,7 @@ dependencies = [
 
 [[package]]
 name = "zzu-campus-desktop"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "keyring",
  "serde",
@@ -6720,7 +6720,7 @@ dependencies = [
 
 [[package]]
 name = "zzu-campus-mcp"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -6731,7 +6731,7 @@ dependencies = [
 
 [[package]]
 name = "zzu-cas"
-version = "0.10.2"
+version = "0.10.3"
 dependencies = [
  "base64 0.22.1",
  "ecb",
