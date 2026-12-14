@@ -63,6 +63,25 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 
 **令牌策略**：客户端不后台保活、不用缓存密码隐式重登（避免挤掉手机端 App 的登录态）；重登须显式触发。密码默认在交互终端输入；受信任的本机自动化可用环境变量 `ZZU_CAS_PASSWORD` 传入，程序不落盘、不写日志，`--json` 永不回传密码。
 
+### 账号临时锁定（踩过）
+
+CAS 对「短时高频登录」有风控：几分钟内连续二十来次登录（典型场景是循环调用每条都要重新取票的命令，例如 `sports`/`sso url`），会返回
+
+```
+401  <title>这个账户已经被锁住了。 - 郑州大学</title>
+```
+
+此时所有 `idToken` 换票都会失败，CLI 报 `access token missing`。**这是临时锁，按时间自动解除（实测约 5–30 分钟），不是封号**，不用改密码、不用找管理员。
+
+处理方式：
+
+1. 立刻停止重试——重试会延长锁窗口；
+2. 不要 `ac logout`，已有 `~/.local/state/zzu-campus/session.json`（CAS 令牌）和 `sports_token.json`（OIDC 令牌）仍然可用；
+3. 等 5–30 分钟后再跑一次；判断是否解除：`idToken` 换票应返回 `302` 且 `Location` 带 `?ticket=ST-...`，而不是 `401`；
+4. 想立刻恢复可走统一身份认证「自助服务 / 忘记密码」重设一次密码（重设会清掉锁定计数）。
+
+预防：一条命令只登录一次——批量查询用一次进程跑完（`--json` 批量读），不要 shell 里循环调 CLI；需要长时间连续调用时复用缓存的令牌，或直接用 `ZZU_SPORTS_TOKEN` 注入。
+
 ## 校园卡与电控（`card`）
 
 `zzu-campus card` 一族命令复用同一套 CAS 登录（`--account` 必填，密码在交互终端输入）：
@@ -141,7 +160,7 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `sports book --venue <ID> --start HH:MM --end HH:MM`：默认 dry-run 只校验，回显服务端 `code` 与原因（冲突 / 超次数 / 不在开放时段）；加 `--yes` 才真正下单（占用名额，不可自动撤销）。
 - `sports mine` / `sports cancel --id <ID>`：我的预约与取消。
 
-说明：令牌缓存在 `~/.local/state/zzu-campus/sports_token.json` 约 25 分钟；可用 `ZZU_SPORTS_TOKEN` 临时注入。CAS 侧频繁登录会触发账号锁定，尽量复用会话。
+说明：令牌缓存在 `~/.local/state/zzu-campus/sports_token.json` 约 25 分钟；可用 `ZZU_SPORTS_TOKEN` 临时注入。取票失败会重试 3 次（间隔 3 秒、每次独立 cookie 会话）。**不要在 shell 里循环调用这些命令**——每条都是一次完整登录，会触发 CAS 账号临时锁定，详见上文「账号临时锁定」。
 
 ## 门户与 AC
 

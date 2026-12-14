@@ -10,3 +10,4 @@
 - Campus online-session lookups are per access controller: each AC only reports the sessions in its own segment, so `online_sessions` must merge every reachable candidate instead of returning the first hit, and the CLI must not present one AC's count as the account total.
 - `third_party/libzzu` is a read-only vendored snapshot of <https://github.com/Illustar0/libzzu> (MIT OR Apache-2.0), kept for protocol reference only. It is excluded from the workspace, is not a dependency, and must not be edited, built, or tested from this repo. Its own `AGENTS.md` / `CLAUDE.md` describe upstream and do not apply here; see `third_party/libzzu/VENDOR.md`.
 - **桌面端读命令**：一律经 `cached_json`（`src-tauri/src/app.rs`）走快照缓存，不要直接 `ensure_*` 后裸调；新增读命令时给 `force: Option<bool>`，手动刷新传 `true`。写命令（充值、发信）永不缓存。
+- **CAS 登录节流**：CAS 对短时高频登录返回 `401 这个账户已经被锁住了。`，实测 5–30 分钟自动解除。任何“每条命令都重新取票”的批量脚本都会踩到；命令要复用 `session.json` / `sports_token.json` 的缓存令牌，测试与验证时不要用 shell 循环调 CLI，失败不要立刻重试（重试会延长锁窗口）。

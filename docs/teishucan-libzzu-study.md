@@ -229,6 +229,13 @@ GET {portal}/eportal/portal/online_list?callback=dr1005&user_account=<学号>
 | 图书馆 / 预约 / 请假等 SSO 跳转 | ✅ | `crates/zzu-cas/src/sso.rs` | 跳转地址拼装单测（4 项） |
 | 图书馆借阅历史与统计（uaslib 票据 → findlib 会话） | ✅ | `crates/zzu-cas/src/library.rs` | 登录跳转 / 页面解析 / 统计单测（7 项）；真号实跑 |
 | 体育场馆预约（Infoplus OIDC + GraphQL） | ✅ | `crates/zzu-cas/src/sports.rs` | OIDC 取票 / 时段校验 / 日期换算单测（3 项）；真号实跑 `venues`/`free`/`book`(dry-run)/`mine` |
+
+#### 体育场馆（Infoplus）协议笔记
+
+- 取票链：`cas/login?service=<yy-sys>?service=init&idToken=` → `/cas/a/login` → `yy-sys/?service=init&ticket=ST-…` → `/sso/oauth2/authorize?response_type=id_token%20token&client_id=RWrcThSSk9FKVR3ESxa6&…` → `/sso/login?x_started=true` → CAS → 回到 `authorize` → `/yy-sys/oidc-callback?…#access_token=…`，**token 在最后一条 Location 的 fragment 里**。
+- GraphQL：`POST /bus/graphql/apps_yy_sys`，`Authorization: Bearer <access_token>`；场馆列表 `findResourcesAllByAccount(first,offset)`，可约校验 `checkResourceBookDateAndBookTime(resourceId,bookDate,bookStartTime,bookEndTime,checkSource:"1")`，下单 `saveAppointmentInformationAll(...)`，我的预约 `findAppointmentInformationAllForSelf`，取消 `deleteAppointmentInformation(id)`。
+- 限制：`date` 必须是 UTC+8 当日 0 点的毫秒数；只能约当天整点；`findResourcesTimeSlot…` 恒空，所以空闲用逐小时校验探测。
+- **风控**：CAS 对短时高频登录返回 `401 这个账户已经被锁住了。`，实测约 5–30 分钟自动解除；因此 `sports.rs` 把 access_token 落盘缓存（`~/.local/state/zzu-campus/sports_token.json`，25 分钟）并支持 `ZZU_SPORTS_TOKEN` 注入，避免每条命令重新登录。
 | 桌面端空教室 / 培养方案 / 成绩单 / 邮箱 / 借阅 / 服务 / 在线设备面板 | ✅ | `src-tauri/src/app.rs`、`ui` | 编译 + `cargo check -p zzu-campus-desktop` |
 | 成绩单（按学期归并 + 绩点排名） | ✅ | `crates/zzu-cas/src/transcript.rs` | 归并 / 未评教屏蔽 / 重修去重 / 排名校验单测（4 项） |
 | 教务页面跳转（学业预警、学籍、校历等 10 项） | ✅ | `crates/zzu-cas/src/sso.rs` | 标识往返与地址拼装单测（2 项） |
