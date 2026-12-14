@@ -197,7 +197,7 @@ GET {portal}/eportal/portal/online_list?callback=dr1005&user_account=<学号>
 - 把 libzzu `auth.rs` 的 RSA 登录 + MFA 流程移植为 `crates/campus` 的 `cas` 模块；凭据同样进凭据库。
 - 提供 `user_info` 展示姓名/院系，替代纯学号展示。
 
-### P2：功能扩张（按需求取舍）——已落地空教室 / 培养方案 / 邮箱 / SSO / 图书馆借阅，余学业预警（仅单页应用入口）
+### P2：功能扩张（按需求取舍）——已落地空教室 / 培养方案 / 邮箱 / SSO / 图书馆借阅 / 体育场馆预约，余学业预警（仅单页应用入口）
 - 校园卡余额、宿舍电量（高频刚需，复用 ecard SM2/SM4）；课表（复用 eas + .ics 导出）。
 
 ### 工程注意
@@ -228,6 +228,7 @@ GET {portal}/eportal/portal/online_list?callback=dr1005&user_account=<学号>
 | 邮箱（Coremail JSON，未读 / 收件箱 / 网页入口 / 正文 / 附件下载 / 发信） | ✅ | `crates/zzu-cas/src/mail.rs` | 会话换票 / 信封 / 摘要 / 读信 / 附件切片解码 / 发信回执单测（12 项）；真号下载 jpg + 两个 zip 校验通过 |
 | 图书馆 / 预约 / 请假等 SSO 跳转 | ✅ | `crates/zzu-cas/src/sso.rs` | 跳转地址拼装单测（4 项） |
 | 图书馆借阅历史与统计（uaslib 票据 → findlib 会话） | ✅ | `crates/zzu-cas/src/library.rs` | 登录跳转 / 页面解析 / 统计单测（7 项）；真号实跑 |
+| 体育场馆预约（Infoplus OIDC + GraphQL） | ✅ | `crates/zzu-cas/src/sports.rs` | OIDC 取票 / 时段校验 / 日期换算单测（3 项）；真号实跑 `venues`/`free`/`book`(dry-run)/`mine` |
 | 桌面端空教室 / 培养方案 / 成绩单 / 邮箱 / 借阅 / 服务 / 在线设备面板 | ✅ | `src-tauri/src/app.rs`、`ui` | 编译 + `cargo check -p zzu-campus-desktop` |
 | 成绩单（按学期归并 + 绩点排名） | ✅ | `crates/zzu-cas/src/transcript.rs` | 归并 / 未评教屏蔽 / 重修去重 / 排名校验单测（4 项） |
 | 教务页面跳转（学业预警、学籍、校历等 10 项） | ✅ | `crates/zzu-cas/src/sso.rs` | 标识往返与地址拼装单测（2 项） |
@@ -248,7 +249,7 @@ GET {portal}/eportal/portal/online_list?callback=dr1005&user_account=<学号>
 
 **空教室 / 培养方案 / 邮箱已落地**：三者当初被判定为「独立大模块、无账号无法验证」而搁置，2026-12 用真实账号跑通后已补齐（见 §7）。剩下的只有学业预警与学籍——教务只在单页应用里提供，`eas apps` / `eas app-url` 生成免登录入口交给浏览器。
 
-**验证状态**：截至 2026-12-13，真实账号已跑通校园网登录 / 在线终端 / CAS 登录（含短信 MFA）/ 课表 / 成绩 / 成绩单 / 空教室 / 培养方案 / 邮箱读信与附件下载 / 图书馆借阅。仍未用真号验证的：电费充值（真实扣款）、`mail send` 真实投递、图书馆续借与预约。首次验证电控时优先看 `crates/zzu-cas/src/ecard.rs` 的字段映射（尤其 `energy_account` 的 `unitPrice` / `electricityBalance` 在不同房间类型下可能缺失）。
+**验证状态**：截至 2026-12-14，真实账号已跑通校园网登录 / 在线终端 / CAS 登录（含短信 MFA）/ 课表 / 成绩 / 成绩单 / 空教室 / 培养方案 / 邮箱读信与附件下载 / 图书馆借阅 / 体育场馆查询与时段校验（未真实下单）。仍未用真号验证的：电费充值（真实扣款）、`mail send` 真实投递、图书馆续借与预约。首次验证电控时优先看 `crates/zzu-cas/src/ecard.rs` 的字段映射（尤其 `energy_account` 的 `unitPrice` / `electricityBalance` 在不同房间类型下可能缺失）。
 
 
 ## 8. TeishuCan 应用层（2026-12-13，`66bc562`）

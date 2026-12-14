@@ -80,6 +80,11 @@ enum Command {
         #[command(subcommand)]
         command: LibraryCommand,
     },
+    #[command(about = "体育场馆：查询空闲时段与预约（默认只校验不下单）")]
+    Sports {
+        #[command(subcommand)]
+        command: SportsCommand,
+    },
     #[command(about = "列出该账号的在线终端（IP、MAC、上线时间、流量）")]
     Devices {
         #[arg(long, help = "账号（学号）；缺省只查本终端")]
@@ -329,6 +334,68 @@ enum EasCommand {
         account: String,
         #[arg(long)]
         device: Option<String>,
+    },
+}
+
+/// 体育场馆子命令。
+#[derive(Subcommand)]
+enum SportsCommand {
+    #[command(about = "列出可预约场馆（可按关键词过滤）")]
+    Venues {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "按名称过滤，例如 羽毛球 / 乒乓球")]
+        keyword: Option<String>,
+    },
+    #[command(about = "扫描某天整点空闲时段")]
+    Free {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "场馆 ID（venues 输出）")]
+        venue: String,
+        #[arg(long, help = "日期 YYYY-MM-DD；缺省今天（UTC+8）")]
+        date: Option<String>,
+        #[arg(long = "from", default_value_t = 8)]
+        from_hour: u32,
+        #[arg(long = "to", default_value_t = 22)]
+        to_hour: u32,
+    },
+    #[command(about = "预约场馆；缺省只校验时段，加 --yes 才真正下单")]
+    Book {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        venue: String,
+        #[arg(long, help = "日期 YYYY-MM-DD；缺省今天（UTC+8）")]
+        date: Option<String>,
+        #[arg(long, help = "开始时间 HH:MM")]
+        start: String,
+        #[arg(long, help = "结束时间 HH:MM")]
+        end: String,
+        #[arg(long, help = "确认下单（真实占用名额）")]
+        yes: bool,
+    },
+    #[command(about = "查看我的场馆预约")]
+    Mine {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+    },
+    #[command(about = "取消一条预约")]
+    Cancel {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long, help = "预约 ID")]
+        id: String,
     },
 }
 
@@ -588,6 +655,9 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
     if let Command::Library { command } = args.command {
         return run_library(command, json).await;
     }
+    if let Command::Sports { command } = args.command {
+        return run_sports(command, json).await;
+    }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     let interface = args.interface.as_deref();
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -617,6 +687,7 @@ async fn run(args: Arguments) -> Result<bool, Box<dyn std::error::Error>> {
         Command::Mail { .. } => unreachable!("Mail 已在前面返回"),
         Command::Sso { .. } => unreachable!("Sso 已在前面返回"),
         Command::Library { .. } => unreachable!("Library 已在前面返回"),
+        Command::Sports { .. } => unreachable!("Sports 已在前面返回"),
         #[cfg(target_os = "linux")]
         Command::Watch | Command::EncryptCredential { .. } => None,
     };
@@ -2492,5 +2563,152 @@ fn encrypt_credential(file: PathBuf) -> Result<bool, Box<dyn std::error::Error>>
         .open(&file)?
         .write_all(&encrypted.stdout)?;
     println!("已写入加密凭据：{}", file.display());
+    Ok(true)
+}
+
+/// 完成统一身份认证并返回体育场馆客户端。
+async fn sports_client(
+    account: String,
+    device: Option<String>,
+) -> Result<zzu_cas::SportsClient, Box<dyn std::error::Error>> {
+    let (cas, _) = cas_login(account, device).await?;
+    Ok(zzu_cas::SportsClient::new(cas))
+}
+
+async fn run_sports(
+    command: SportsCommand,
+    json: bool,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    match command {
+        SportsCommand::Venues {
+            account,
+            device,
+            keyword,
+        } => {
+            let client = sports_client(account, device).await?;
+            let venues = client.venues(keyword.as_deref()).await?;
+            if json {
+                println!("{}", serde_json::to_string(&venues)?);
+            } else if venues.is_empty() {
+                println!("没有可预约的场馆。");
+            } else {
+                println!("{:<38} {:<26} {:<6} 位置", "ID", "名称", "余量");
+                for venue in &venues {
+                    println!(
+                        "{:<38} {:<26} {:<6} {}{}",
+                        venue.id,
+                        venue.name,
+                        venue.available,
+                        venue.campus,
+                        if venue.building.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" / {}", venue.building)
+                        }
+                    );
+                }
+                println!("\n共 {} 个场馆。", venues.len());
+            }
+        }
+        SportsCommand::Free {
+            account,
+            device,
+            venue,
+            date,
+            from_hour,
+            to_hour,
+        } => {
+            let client = sports_client(account, device).await?;
+            let date = date.unwrap_or_else(zzu_cas::sports_today);
+            let windows = client
+                .free_windows(&venue, &date, from_hour, to_hour)
+                .await?;
+            if json {
+                println!("{}", serde_json::to_string(&windows)?);
+            } else if windows.is_empty() {
+                println!("{date} 无空闲整点时段。");
+            } else {
+                println!("{date} 空闲时段：");
+                for window in &windows {
+                    println!("  {} - {}", window.start, window.end);
+                }
+            }
+        }
+        SportsCommand::Book {
+            account,
+            device,
+            venue,
+            date,
+            start,
+            end,
+            yes,
+        } => {
+            let client = sports_client(account, device).await?;
+            let date = date.unwrap_or_else(zzu_cas::sports_today);
+            let result = client.book(&venue, &date, &start, &end, !yes).await?;
+            if json {
+                println!("{}", serde_json::to_string(&result)?);
+            } else if !yes {
+                println!(
+                    "校验 {date} {start}-{end}：code={} {}",
+                    result.code,
+                    result.messages.join("; ")
+                );
+                if result.is_ok() {
+                    println!("可用。确认下单请加 --yes。");
+                }
+            } else if result.is_ok() {
+                println!(
+                    "预约成功：{date} {start}-{end} {}{}",
+                    result
+                        .appointment_id
+                        .as_deref()
+                        .map(|id| format!("ID {id} "))
+                        .unwrap_or_default(),
+                    result.process_url.unwrap_or_default()
+                );
+            } else {
+                println!("预约失败：{}", result.messages.join("; "));
+            }
+        }
+        SportsCommand::Mine { account, device } => {
+            let client = sports_client(account, device).await?;
+            let items = client.appointments().await?;
+            if json {
+                println!("{}", serde_json::to_string(&items)?);
+            } else if items.is_empty() {
+                println!("暂无场馆预约。");
+            } else {
+                for item in &items {
+                    println!(
+                        "{}  {} {} - {}  {}  [{}]",
+                        item.appointment_date,
+                        item.venue,
+                        item.start_time,
+                        item.end_time,
+                        item.theme,
+                        item.id
+                    );
+                }
+            }
+        }
+        SportsCommand::Cancel {
+            account,
+            device,
+            id,
+        } => {
+            let client = sports_client(account, device).await?;
+            let result = client.cancel(&id).await?;
+            if json {
+                println!("{}", serde_json::to_string(&result)?);
+            } else {
+                println!(
+                    "取消 {id}：code={} {}",
+                    result.code,
+                    result.messages.join("; ")
+                );
+            }
+        }
+    }
     Ok(true)
 }

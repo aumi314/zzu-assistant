@@ -88,6 +88,14 @@ zzu-campus sso url library --account 2021000101            # 生成图书馆免�
 zzu-campus library borrow --account 2021000101             # 借阅历史（含未还）
 zzu-campus library borrow --account 2021000101 --page 2 --size 50
 zzu-campus library stats  --account 2021000101             # 借阅统计
+
+# 体育场馆预约（只能约当天，默认只校验不下单）
+zzu-campus sports venues --account 2021000101 --keyword 羽毛球   # 可约场馆
+zzu-campus sports free   --account 2021000101 --venue <场馆ID>    # 当天空闲整点
+zzu-campus sports book   --account 2021000101 --venue <场馆ID> --start 20:00 --end 21:00          # 只校验
+zzu-campus sports book   --account 2021000101 --venue <场馆ID> --start 20:00 --end 21:00 --yes    # 真下单
+zzu-campus sports mine   --account 2021000101                     # 我的预约
+zzu-campus sports cancel --account 2021000101 --id <预约ID>       # 取消
 ```
 
 统一身份认证密码默认在终端交互输入；受信任的本机自动化可用环境变量 `ZZU_CAS_PASSWORD` 传入（不落盘、不写日志）。
@@ -121,7 +129,7 @@ $ zzu-campus isps --json
 
 ### 当前范围
 
-已实现：校园网认证全链路（探测 / 登录 / 下线 / 运营商 / 在线终端查询）、统一身份认证（含短信 MFA）、校园卡与电控（余额、账单、校园码、电费充值、网页收银台）、教务（学期 / 课表 / 课表日历导出 / 成绩 / 成绩单（含 HTML/CSV 导出） / 考试 / 空教室 / 培养方案 / 教务页面跳转）、邮箱（未读 / 收件箱 / 网页入口 / 发信 / 读正文 / 附件下载）、业务系统单点登录（图书馆、图书馆预约、请假、体育场馆预约、数字后勤、网上办事大厅、书记校长信箱、校园卡、邮箱）。
+已实现：校园网认证全链路（探测 / 登录 / 下线 / 运营商 / 在线终端查询）、统一身份认证（含短信 MFA）、校园卡与电控（余额、账单、校园码、电费充值、网页收银台）、教务（学期 / 课表 / 课表日历导出 / 成绩 / 成绩单（含 HTML/CSV 导出） / 考试 / 空教室 / 培养方案 / 教务页面跳转）、邮箱（未读 / 收件箱 / 网页入口 / 发信 / 读正文 / 附件下载）、业务系统单点登录（图书馆、图书馆预约、请假、体育场馆预约、数字后勤、网上办事大厅、书记校长信箱、校园卡、邮箱）、体育场馆预约（查空闲 / 预约 / 我的 / 取消，默认只校验时段，加 `--yes` 才真实占位；平台只允许约当天整点）。
 
 课表可以导出成 `.ics`：同一门课同一时段的多周排课合并成一条带 `RRULE` 的日历事件，停课周写进 `EXDATE`，时区固定 `Asia/Shanghai`，可直接导入系统日历或 Google 日历。学业预警与学籍只在教务单页应用里提供，这里用 `eas apps` / `eas app-url` 生成免登录页面地址，交给浏览器打开。成绩单可导出为自包含 HTML（可直接打印或另存 PDF）或 CSV：`eas transcript --format html|csv --output 文件`，桌面端「成绩单」页签也有「导出 HTML / 导出 CSV」按钮。邮件支持按 Coremail XT 的 `mbox:compose` 真实投递纯文本或 HTML 邮件（`mail send`，先 `--dry-run` 看摘要，再 `--yes` 投递；桌面端两次点击确认）。图书馆借阅走「统一身份认证令牌 → uaslib 票据 → findlib 会话」这条链路（`library borrow` / `library stats`，桌面端「借阅」页签）；uaslib 的本地登录只对图书馆自建账号开放，统一认证账号会被拒（`errorCode=206`），所以不要用学号 + 密码直连登录页。统一认证头像可导出（`ac portrait`，未设置时明确提示）。选课走学生端 `course-selection-api`：`eas elect probe` 自检登录链，`rounds/courses/mine` 只读，`take/drop` 两阶段确认，`grab` 轮询余量自动提交（`--dry-run` 可演练）。尚未实现：图书馆续借 / 预约、邮件草稿箱与附件上传、邮件附件发送、学业预警的结构化解析（只有页面入口）、选课志愿模式（多志愿排序投档）。协议规格整理在 [`docs/teishucan-libzzu-study.md`](docs/teishucan-libzzu-study.md)；竞品再见郑大（TeishuCan）的逐文件解剖见 [`docs/teishucan-anatomy.md`](docs/teishucan-anatomy.md)，其 307 个源文件的覆盖账本见 [`docs/teishucan-file-ledger.md`](docs/teishucan-file-ledger.md)。
 
@@ -203,9 +211,9 @@ cargo tauri build
 
 - `crates/campus`（`zzu-campus`）：校园网协议核心，分 `portal`（门户探测与 `a41.js` 解析）、`crypto`（XOR 查询编码）、`session`（重定向会话解析）、`client`（探测/登录/下线/运营商/在线终端）、`self_service`（`/Self` 自助服务，郑大未部署该路由，保留备将来）。
 - `crates/zzu-cas`：郑州大学统一身份认证（CAS）客户端 —— RSA 加密登录、短信多因素认证（MFA）、设备信任、令牌管理与个人信息；`ecard`（校园卡余额、楼栋房间树、电量、账单、校园码、电费充值）、`eas` + `classroom` + `plan`（学期、课表、成绩、考试、空教室、培养方案、成绩单渲染）、`mail`（Coremail 未读、列表、读信、附件、发信）、`library`（uaslib 票据与 findlib 会话、借阅历史与统计）、`sso`（九类业务系统免登录地址）、`cashier`（网页充值下单、收银台渠道与支付动作）、`crypto`（SM2/SM4 报文加密）。
-- `crates/cli`（`zzu-campus-cli`）：`zzu-campus` 命令行，含 `--json` 与语义化退出码；`ac`、`card`、`eas`、`mail`、`library`、`sso`、`devices` 子命令对接统一身份认证、校园卡、教务、邮箱、图书馆与门户在线会话。
+- `crates/cli`（`zzu-campus-cli`）：`zzu-campus` 命令行，含 `--json` 与语义化退出码；`ac`、`card`、`eas`、`mail`、`library`、`sports`、`sso`、`devices` 子命令对接统一身份认证、校园卡、教务、邮箱、图书馆与门户在线会话。
 - `crates/zzu-mcp`（`zzu-campus-mcp`）：stdio MCP 服务器，把手写 JSON-RPC 2.0 的 `initialize` / `ping` / `tools/list` / `tools/call` 暴露给 AI Agent；14 个只读工具，复用 CLI 的会话存档，不注册任何扣款或发信操作。
 - `src-tauri`：Tauri 2 桌面端（托盘、自动重连、开机自启，以及运营商、在线设备、统一认证、校园卡、教务、空教室、培养方案、成绩单、邮箱、借阅、服务共十二个面板）与静态 UI。
 - `third_party/libzzu`：上游 [Illustar0/libzzu](https://github.com/Illustar0/libzzu) 的只读源码快照（MIT OR Apache-2.0，`v0.8.1` / `2f9428b`），仅作协议参照，已从工作区排除、不参与构建；详见 [`third_party/libzzu/VENDOR.md`](third_party/libzzu/VENDOR.md)。
 
-测试用本地 stub 门户覆盖门户探测、认证参数（零 MAC、`jsVersion=4.2.2`、`terminal_type=3`）、XOR 编码、下线、运营商解析与连通性复验；`zzu-cas` 侧覆盖 RSA/SM2 报文、金额与日期校验、收银台支付动作解析（重定向与表单提交）、教务信封与课表归并、空教室分页、培养方案状态归一、Coremail 报文与会话过期、图书馆 HTML 解析、SSO 地址拼装。安装包构建通过后，仍需在真实 `ZZU-WLAN` 上分平台验证掉线重登，并用小额金额验证一次真实充值链路。
+测试用本地 stub 门户覆盖门户探测、认证参数（零 MAC、`jsVersion=4.2.2`、`terminal_type=3`）、XOR 编码、下线、运营商解析与连通性复验；`zzu-cas` 侧覆盖 RSA/SM2 报文、金额与日期校验、收银台支付动作解析（重定向与表单提交）、教务信封与课表归并、空教室分页、培养方案状态归一、Coremail 报文与会话过期、图书馆 HTML 解析、SSO 地址拼装、体育场馆 OIDC 取票与时段校验。安装包构建通过后，仍需在真实 `ZZU-WLAN` 上分平台验证掉线重登，并用小额金额验证一次真实充值链路。

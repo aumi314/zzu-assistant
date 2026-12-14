@@ -48,6 +48,10 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 | 生成某系统免登录地址（图书馆等） | `zzu-campus sso url <key> --account <账号>` | 否（含会话票据） |
 | 查图书馆借阅记录 | `zzu-campus library borrow --account <账号> [--page 1 --size 20]` | 是（需登录） |
 | 查图书馆借阅统计 | `zzu-campus library stats --account <账号>` | 是（需登录） |
+| 查可预约体育场馆 | `zzu-campus sports venues --account <账号> [--keyword 羽毛球]` | 是（需登录） |
+| 查场馆当天空闲整点 | `zzu-campus sports free --account <账号> --venue <场馆ID>` | 是（需登录） |
+| 预约场馆（默认只校验） | `zzu-campus sports book --account <账号> --venue <场馆ID> --start 20:00 --end 21:00 [--yes]` | 是（`--yes` 才真实占位） |
+| 查我的场馆预约 / 取消 | `zzu-campus sports mine --account <账号>` / `zzu-campus sports cancel --account <账号> --id <预约ID>` | 是（需登录） |
 
 ## 统一身份认证（CAS）
 
@@ -127,6 +131,17 @@ For a plain status question, run `zzu-campus status --json` and report the resul
 - `library stats`：借阅统计（`loanHistoryTime` 原样返回）。
 
 注意：uaslib 的本地登录只对图书馆自建账号开放，用学号直连登录页会被拒（`errorCode=206`，登录类型不匹配），必须走上面的令牌链路。
+
+## 体育场馆预约（`sports`）
+
+`zzu-campus sports` 走 `yxxxh.zzu.edu.cn` 的 Infoplus 平台：先由 CAS 的 `userToken` 换 OIDC `access_token`（隐式流，需跟随多跳），再打 GraphQL 端点 `/bus/graphql/apps_yy_sys`。
+
+- `sports venues [--keyword 羽毛球]`：可预约场馆（id / 名称 / 余量 / 位置）。
+- `sports free --venue <ID> [--date YYYY-MM-DD] [--from 8 --to 22]`：逐小时探测空闲时段；平台**只允许约当天**，空档以整点为单位。
+- `sports book --venue <ID> --start HH:MM --end HH:MM`：默认 dry-run 只校验，回显服务端 `code` 与原因（冲突 / 超次数 / 不在开放时段）；加 `--yes` 才真正下单（占用名额，不可自动撤销）。
+- `sports mine` / `sports cancel --id <ID>`：我的预约与取消。
+
+说明：令牌缓存在 `~/.local/state/zzu-campus/sports_token.json` 约 25 分钟；可用 `ZZU_SPORTS_TOKEN` 临时注入。CAS 侧频繁登录会触发账号锁定，尽量复用会话。
 
 ## 门户与 AC
 
