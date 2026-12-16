@@ -68,6 +68,28 @@ pub struct ClassroomCatalog {
     pub units: Vec<CourseUnit>,
 }
 
+impl ClassroomCatalog {
+    /// 按名称子串查找楼栋编号（大小写不敏感；`campus` 给出时只在该校区内找）。
+    pub fn building_ids_by_name(&self, needle: &str, campus: Option<i64>) -> Vec<i64> {
+        let needle = needle.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        self.buildings
+            .iter()
+            .filter(|building| {
+                campus.is_none_or(|campus_id| building.parent_id == Some(campus_id))
+                    && (building.name.to_lowercase().contains(&needle)
+                        || building
+                            .name_en
+                            .as_deref()
+                            .is_some_and(|name| name.to_lowercase().contains(&needle)))
+            })
+            .map(|building| building.id)
+            .collect()
+    }
+}
+
 /// 教室的一段时间占用。
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -645,5 +667,39 @@ mod tests {
         assert_eq!(clock_of(Some(&json!(1955))).as_deref(), Some("19:55"));
         assert_eq!(clock_of(Some(&json!("08:05"))).as_deref(), Some("08:05"));
         assert_eq!(clock_of(Some(&json!(9999))), None);
+    }
+
+    #[test]
+    fn building_ids_by_name_matches_substring() {
+        let catalog = ClassroomCatalog {
+            campuses: Vec::new(),
+            buildings: vec![
+                CatalogNode {
+                    id: 12,
+                    name: "南1".into(),
+                    name_en: None,
+                    parent_id: Some(2),
+                },
+                CatalogNode {
+                    id: 11,
+                    name: "南2".into(),
+                    name_en: None,
+                    parent_id: Some(2),
+                },
+                CatalogNode {
+                    id: 21,
+                    name: "北1".into(),
+                    name_en: None,
+                    parent_id: Some(1),
+                },
+            ],
+            room_types: Vec::new(),
+            floors: Vec::new(),
+            units: Vec::new(),
+        };
+        assert_eq!(catalog.building_ids_by_name("南1", None), vec![12]);
+        assert_eq!(catalog.building_ids_by_name("南", Some(2)), vec![12, 11]);
+        assert!(catalog.building_ids_by_name("南1", Some(1)).is_empty());
+        assert!(catalog.building_ids_by_name("  ", None).is_empty());
     }
 }

@@ -61,6 +61,7 @@ zzu-campus eas exams     --account 2021000101            # 待考安排
 zzu-campus eas classroom-options --account 2021000101     # 空教室可选条件（校区/楼栋/房型/楼层/节次）
 zzu-campus eas classrooms --account 2021000101 --date 2026-12-12 --min-seats 60 --free  # 当天整天空闲（自动抓全部页）
 zzu-campus eas classrooms --account 2021000101 --all       # 抓取全部页（4 路并发，最多 40 页）
+zzu-campus eas classrooms --account 2021000101 --building-name 南1 --free  # 按楼栋名称（子串）直接查
 zzu-campus eas plan      --account 2021000101             # 培养方案完成情况
 zzu-campus eas transcript --account 2021000101            # 完整成绩单（绩点 / 排名）
 zzu-campus eas transcript --account 2021000101 --format html --output 成绩单.html   # 导出 HTML 打印件

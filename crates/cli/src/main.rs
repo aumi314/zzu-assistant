@@ -288,6 +288,12 @@ enum EasCommand {
         campus: Option<i64>,
         #[arg(long, value_delimiter = ',', help = "楼栋编号，逗号分隔")]
         buildings: Vec<i64>,
+        #[arg(
+            long,
+            value_delimiter = ',',
+            help = "楼栋名称（子串匹配），如 南1；与 --buildings 并用取并集"
+        )]
+        building_name: Vec<String>,
         #[arg(long, value_delimiter = ',', help = "房型编号，逗号分隔")]
         room_types: Vec<i64>,
         #[arg(long, value_delimiter = ',', help = "楼层，逗号分隔")]
@@ -1596,6 +1602,7 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
             date,
             campus,
             buildings,
+            building_name,
             room_types,
             floors,
             min_seats,
@@ -1608,7 +1615,26 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
             let client = eas_client(account, device).await?;
             let mut query = zzu_cas::ClassroomQuery::new(date.unwrap_or_else(zzu_cas::today));
             query.campus_id = campus;
-            query.building_ids = buildings;
+            let mut building_ids = buildings;
+            if !building_name.is_empty() {
+                let catalog = client.classroom_catalog().await?;
+                for name in &building_name {
+                    let matched = catalog.building_ids_by_name(name, campus);
+                    if matched.is_empty() {
+                        return Err(format!(
+                            "没有找到名称包含「{}」的楼栋（可用 `eas classroom-options` 查看）。",
+                            name.trim()
+                        )
+                        .into());
+                    }
+                    for id in matched {
+                        if !building_ids.contains(&id) {
+                            building_ids.push(id);
+                        }
+                    }
+                }
+            }
+            query.building_ids = building_ids;
             query.room_type_ids = room_types;
             query.floors = floors;
             query.min_seats = min_seats;

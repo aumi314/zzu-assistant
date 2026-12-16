@@ -71,6 +71,7 @@ pub fn definitions() -> Vec<Value> {
                     "date": { "type": "string", "description": "YYYY-MM-DD" },
                     "campus": { "type": "integer", "description": "校区编号" },
                     "buildings": { "type": "array", "items": { "type": "integer" }, "description": "楼栋编号" },
+                    "buildingNames": { "type": "array", "items": { "type": "string" }, "description": "楼栋名称子串（如 南1）；与 buildings 并用取并集" },
                     "roomTypes": { "type": "array", "items": { "type": "integer" }, "description": "房型编号" },
                     "floors": { "type": "array", "items": { "type": "integer" }, "description": "楼层" },
                     "minSeats": { "type": "integer" },
@@ -444,7 +445,23 @@ async fn classrooms(args: &Value) -> Result<Value, String> {
     let date = arg_str(args, "date").unwrap_or_else(zzu_cas::today);
     let mut query = zzu_cas::ClassroomQuery::new(date);
     query.campus_id = arg_i64(args, "campus");
-    query.building_ids = arg_i64_list(args, "buildings");
+    let mut building_ids = arg_i64_list(args, "buildings");
+    let building_names = arg_str_list(args, "buildingNames");
+    if !building_names.is_empty() {
+        let catalog = eas.classroom_catalog().await.map_err(text)?;
+        for name in &building_names {
+            let matched = catalog.building_ids_by_name(name, query.campus_id);
+            if matched.is_empty() {
+                return Err(format!("没有找到名称包含「{}」的楼栋", name.trim()));
+            }
+            for id in matched {
+                if !building_ids.contains(&id) {
+                    building_ids.push(id);
+                }
+            }
+        }
+    }
+    query.building_ids = building_ids;
     query.room_type_ids = arg_i64_list(args, "roomTypes");
     query.floors = arg_i32_list(args, "floors");
     query.min_seats = arg_u32(args, "minSeats");
@@ -595,6 +612,19 @@ fn arg_i32_list(args: &Value, key: &str) -> Vec<i32> {
                 .iter()
                 .filter_map(Value::as_i64)
                 .filter_map(|value| i32::try_from(value).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn arg_str_list(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
                 .collect()
         })
         .unwrap_or_default()
