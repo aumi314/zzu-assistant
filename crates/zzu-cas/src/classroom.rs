@@ -265,15 +265,34 @@ impl EasClient {
 
     /// 抓取全部页（最多 [`MAX_CLASSROOM_PAGES`] 页，4 路并发），按页序合并去重。
     ///
+    /// 教室总数超过 `MAX_CLASSROOM_PAGES × page_size` 时自动放大每页条数
+    /// （上限 [`MAX_CLASSROOM_PAGE_SIZE`]），仍然放不下才报错，不静默截断。
+    ///
     /// # Errors
     ///
-    /// 条件不合法或任一页失败时返回对应错误。
+    /// 条件不合法、教室数量超过单次抓取上限或任一页失败时返回对应错误。
     pub async fn classroom_occupancies_all(
         &self,
         query: &ClassroomQuery,
     ) -> Result<Vec<Classroom>, CasError> {
-        let first = self.classroom_occupancies(query).await?;
-        let total_pages = first.total_pages.clamp(1, MAX_CLASSROOM_PAGES);
+        let mut query = query.clone();
+        query.page = 1;
+        let mut first = self.classroom_occupancies(&query).await?;
+        if first.total_pages > MAX_CLASSROOM_PAGES {
+            let needed = first
+                .total_items
+                .div_ceil(MAX_CLASSROOM_PAGES)
+                .max(query.page_size);
+            if needed > MAX_CLASSROOM_PAGE_SIZE {
+                return Err(CasError::InvalidInput(format!(
+                    "教室数量 {} 超过单次抓取上限（{MAX_CLASSROOM_PAGES} 页 × {MAX_CLASSROOM_PAGE_SIZE} 条）",
+                    first.total_items
+                )));
+            }
+            query.page_size = needed;
+            first = self.classroom_occupancies(&query).await?;
+        }
+        let total_pages = first.total_pages.max(1);
         let mut pages = vec![(first.page, first.items)];
         if total_pages <= 1 {
             return Ok(pages.pop().map(|(_, items)| items).unwrap_or_default());
@@ -312,6 +331,35 @@ impl EasClient {
             }
         }
         Ok(items)
+    }
+
+    /// 查询教室并按需过滤：`free_only` 只保留当天整天空闲的教室（自动抓取全部页），
+    /// `all` 抓取全部页；两者都为 false 时只取单页。返回的 `total_items` 是过滤后的条数。
+    ///
+    /// # Errors
+    ///
+    /// 条件不合法、教室数量超过单次抓取上限或任一页失败时返回对应错误。
+    pub async fn classroom_search(
+        &self,
+        query: &ClassroomQuery,
+        free_only: bool,
+        all: bool,
+    ) -> Result<ClassroomPage, CasError> {
+        if !free_only && !all {
+            return self.classroom_occupancies(query).await;
+        }
+        let mut items = self.classroom_occupancies_all(query).await?;
+        if free_only {
+            items.retain(Classroom::is_free);
+        }
+        let total_items = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        Ok(ClassroomPage {
+            items,
+            page: 1,
+            page_size: query.page_size,
+            total_items,
+            total_pages: 1,
+        })
     }
 }
 
@@ -393,16 +441,7 @@ fn parse_units(value: Value) -> Vec<CourseUnit> {
 
 /// 教务把节次时间写成 `1955`（19:55）这样的整数，也见过 `"19:55"` 字符串。
 fn clock_of(value: Option<&Value>) -> Option<String> {
-    if let Some(text) = text_of(value)
-        && text.contains(':')
-    {
-        return crate::eas::time_of(value);
-    }
-    let minutes = integer_of(value)?;
-    if !(0..=2359).contains(&minutes) {
-        return None;
-    }
-    Some(format!("{:02}:{:02}", minutes / 100, minutes % 100))
+    crate::eas::time_of(value)
 }
 
 fn parse_classroom_page(result: &Value, page: u32, page_size: u32) -> ClassroomPage {

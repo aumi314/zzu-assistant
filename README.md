@@ -59,7 +59,7 @@ zzu-campus eas timetable --account 2021000101 --week 12  # 课表，可按学期
 zzu-campus eas grades    --account 2021000101 --semester 2025-2026
 zzu-campus eas exams     --account 2021000101            # 待考安排
 zzu-campus eas classroom-options --account 2021000101     # 空教室可选条件（校区/楼栋/房型/楼层/节次）
-zzu-campus eas classrooms --account 2021000101 --date 2026-12-12 --min-seats 60 --free
+zzu-campus eas classrooms --account 2021000101 --date 2026-12-12 --min-seats 60 --free  # 当天整天空闲（自动抓全部页）
 zzu-campus eas classrooms --account 2021000101 --all       # 抓取全部页（4 路并发，最多 40 页）
 zzu-campus eas plan      --account 2021000101             # 培养方案完成情况
 zzu-campus eas transcript --account 2021000101            # 完整成绩单（绩点 / 排名）

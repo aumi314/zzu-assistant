@@ -1144,40 +1144,10 @@ async fn eas_classrooms(
     query.page = page.unwrap_or(1);
     query.page_size = size.unwrap_or(zzu_cas::DEFAULT_CLASSROOM_PAGE_SIZE);
 
-    let (items, total_items, total_pages, page_size) = if all.unwrap_or(false) {
-        let items = client
-            .classroom_occupancies_all(&query)
-            .await
-            .map_err(|e| e.to_string())?;
-        let count = u32::try_from(items.len()).unwrap_or_default();
-        (items, count, 1, count.max(1))
-    } else {
-        let result = client
-            .classroom_occupancies(&query)
-            .await
-            .map_err(|e| e.to_string())?;
-        (
-            result.items,
-            result.total_items,
-            result.total_pages,
-            result.page_size,
-        )
-    };
-    let items = if free.unwrap_or(false) {
-        items
-            .into_iter()
-            .filter(zzu_cas::Classroom::is_free)
-            .collect()
-    } else {
-        items
-    };
-    Ok(zzu_cas::ClassroomPage {
-        items,
-        page: query.page,
-        page_size,
-        total_items,
-        total_pages,
-    })
+    client
+        .classroom_search(&query, free.unwrap_or(false), all.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// 培养方案完成情况（按培养类别展开）。

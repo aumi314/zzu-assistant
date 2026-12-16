@@ -296,7 +296,7 @@ enum EasCommand {
         min_seats: Option<u32>,
         #[arg(long, help = "最多座位数")]
         max_seats: Option<u32>,
-        #[arg(long, help = "只显示当天整天空闲的教室")]
+        #[arg(long, help = "只显示当天整天空闲的教室（自动抓取全部页）")]
         free: bool,
         #[arg(long, help = "抓取全部页（4 路并发，最多 40 页）")]
         all: bool,
@@ -1362,6 +1362,14 @@ async fn eas_client(
 
 const WEEKDAYS: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 
+/// 上游课表里的正常状态（未完成 / 已结束等），打印时不额外标注。
+fn is_normal_state(state: &str) -> bool {
+    matches!(
+        state.trim(),
+        "正常" | "未完成" | "已结束" | "已完成" | "pending" | "completed"
+    )
+}
+
 fn weekday_name(weekday: Option<u8>) -> String {
     weekday
         .and_then(|day| WEEKDAYS.get(usize::from(day).wrapping_sub(1)))
@@ -1444,7 +1452,7 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
                         line.push_str(&format!(" {teacher}"));
                     }
                     if let Some(state) = &session.state
-                        && state != "正常"
+                        && !is_normal_state(state)
                     {
                         line.push_str(&format!(" [{state}]"));
                     }
@@ -1608,30 +1616,21 @@ async fn run_eas(command: EasCommand, json: bool) -> Result<bool, Box<dyn std::e
             query.page = page;
             query.page_size = size;
 
-            let (items, total_items, total_pages) = if all {
-                let items = client.classroom_occupancies_all(&query).await?;
-                let count = u32::try_from(items.len()).unwrap_or_default();
-                (items, count, 1)
-            } else {
-                let result = client.classroom_occupancies(&query).await?;
-                (result.items, result.total_items, result.total_pages)
-            };
-            let items: Vec<zzu_cas::Classroom> = if free {
-                items
-                    .into_iter()
-                    .filter(zzu_cas::Classroom::is_free)
-                    .collect()
-            } else {
-                items
-            };
+            let zzu_cas::ClassroomPage {
+                items,
+                page: page_no,
+                page_size,
+                total_items,
+                total_pages,
+            } = client.classroom_search(&query, free, all).await?;
 
             if json {
                 println!(
                     "{}",
                     json!({
                         "date": query.date,
-                        "page": query.page,
-                        "pageSize": query.page_size,
+                        "page": page_no,
+                        "pageSize": page_size,
                         "totalItems": total_items,
                         "totalPages": total_pages,
                         "items": items,

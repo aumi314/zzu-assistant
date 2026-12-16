@@ -44,7 +44,8 @@ pub fn definitions() -> Vec<Value> {
                     "account": account,
                     "device": device,
                     "semester": { "type": "integer", "description": "学期编号；缺省当前学期" },
-                    "experiments": { "type": "boolean", "description": "是否包含实验课，默认 false" }
+                    "experiments": { "type": "boolean", "description": "是否包含实验课，默认 false" },
+                    "week": { "type": "integer", "description": "只保留该教学周（从 1 开始）的排课" }
                 },
                 "additionalProperties": false
             }),
@@ -61,7 +62,7 @@ pub fn definitions() -> Vec<Value> {
         ),
         tool(
             "zzu_eas_classrooms",
-            "查询空教室占用情况。date 为 YYYY-MM-DD，缺省今天（Asia/Shanghai）。all=true 时抓取全部页。",
+            "查询空教室占用情况。date 为 YYYY-MM-DD，缺省今天（Asia/Shanghai）。all=true 时抓取全部页；free=true 只保留当天整天空闲的教室（自动抓取全部页）。",
             json!({
                 "type": "object",
                 "properties": {
@@ -74,6 +75,7 @@ pub fn definitions() -> Vec<Value> {
                     "floors": { "type": "array", "items": { "type": "integer" }, "description": "楼层" },
                     "minSeats": { "type": "integer" },
                     "maxSeats": { "type": "integer" },
+                    "free": { "type": "boolean", "description": "只保留当天整天空闲的教室（自动抓取全部页）" },
                     "all": { "type": "boolean", "description": "抓取全部页（最多 40 页）" },
                     "page": { "type": "integer", "description": "页码，从 1 开始" },
                     "size": { "type": "integer", "description": "每页条数，默认 44" }
@@ -282,7 +284,11 @@ pub async fn call(name: &str, args: &Value) -> Result<Value, String> {
             let eas = eas_client(args).await?;
             let semester = arg_i64(args, "semester");
             let experiments = arg_bool(args, "experiments").unwrap_or(false);
-            to_value(eas.timetable(semester, experiments).await.map_err(text)?)
+            let mut sessions = eas.timetable(semester, experiments).await.map_err(text)?;
+            if let Some(week) = arg_u32(args, "week") {
+                sessions.retain(|session| session.week_index == Some(week));
+            }
+            to_value(sessions)
         }
         "zzu_eas_grades" => {
             let eas = eas_client(args).await?;
@@ -445,12 +451,15 @@ async fn classrooms(args: &Value) -> Result<Value, String> {
     query.max_seats = arg_u32(args, "maxSeats");
     query.page = arg_u32(args, "page").unwrap_or(1);
     query.page_size = arg_u32(args, "size").unwrap_or(zzu_cas::DEFAULT_CLASSROOM_PAGE_SIZE);
-    if arg_bool(args, "all").unwrap_or(false) {
-        let items = eas.classroom_occupancies_all(&query).await.map_err(text)?;
-        Ok(json!({ "count": items.len(), "items": to_value(items)? }))
-    } else {
-        to_value(eas.classroom_occupancies(&query).await.map_err(text)?)
-    }
+    let page = eas
+        .classroom_search(
+            &query,
+            arg_bool(args, "free").unwrap_or(false),
+            arg_bool(args, "all").unwrap_or(false),
+        )
+        .await
+        .map_err(text)?;
+    to_value(page)
 }
 
 async fn plan(args: &Value) -> Result<Value, String> {

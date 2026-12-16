@@ -603,18 +603,37 @@ fn collect_sessions(entry: &Value, out: &mut Vec<CourseSession>) {
     }
 }
 
-/// 把上游时间值转成 `HH:MM` 文本：支持 `"08:00"`、`"08:00:00"` 与对象形式。
+/// 把上游时间值转成 `HH:MM` 文本：支持 `"08:00"`、`"08:00:00"`、对象形式，
+/// 以及教务常见的 `HHMM` 整数（`1600` → `"16:00"`）。
 pub(crate) fn time_of(value: Option<&Value>) -> Option<String> {
-    let text = text_of(value)?;
+    let value = value?;
+    if let Some(hhmm) = value.as_i64() {
+        return hhmm_text(hhmm);
+    }
+    let text = text_of(Some(value))?;
     let head = text.split([' ', 'T']).next_back().unwrap_or(&text);
+    if !head.contains(':') {
+        return head.trim().parse::<i64>().ok().and_then(hhmm_text);
+    }
     let mut parts = head.split(':');
-    let hour = parts.next()?.trim();
-    let minute = parts.next().unwrap_or("00").trim();
-    if hour.is_empty() || hour.parse::<u32>().is_err() {
+    let hour: u32 = parts.next()?.trim().parse().ok()?;
+    let minute: u32 = parts.next().unwrap_or("00").trim().parse().unwrap_or(0);
+    if hour > 23 || minute > 59 {
         return None;
     }
-    let minute = minute.parse::<u32>().ok().unwrap_or(0);
-    Some(format!("{hour:0>2}:{minute:02}"))
+    Some(format!("{hour:02}:{minute:02}"))
+}
+
+/// `HHMM` 整数（如 `1600`、`800`）→ `"HH:MM"`；`0` 与非法值视为未设置。
+fn hhmm_text(value: i64) -> Option<String> {
+    if !(1..=2359).contains(&value) {
+        return None;
+    }
+    let (hour, minute) = (value / 100, value % 100);
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some(format!("{hour:02}:{minute:02}"))
 }
 
 fn parse_grade(raw: &Value) -> Option<GradeEntry> {
@@ -724,6 +743,17 @@ mod tests {
         );
         assert!(time_of(Some(&json!("上午"))).is_none());
         assert!(time_of(None).is_none());
+    }
+
+    #[test]
+    fn time_of_reads_hhmm_numbers() {
+        assert_eq!(time_of(Some(&json!(1600))).unwrap(), "16:00");
+        assert_eq!(time_of(Some(&json!(800))).unwrap(), "08:00");
+        assert_eq!(time_of(Some(&json!(1430))).unwrap(), "14:30");
+        assert_eq!(time_of(Some(&json!("940"))).unwrap(), "09:40");
+        assert!(time_of(Some(&json!(0))).is_none());
+        assert!(time_of(Some(&json!(2400))).is_none());
+        assert!(time_of(Some(&json!(1260))).is_none());
     }
 
     #[test]
