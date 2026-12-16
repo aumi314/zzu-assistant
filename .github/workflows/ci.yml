@@ -202,7 +202,10 @@ jobs:
 
       - name: Bundle Tauri installers
         shell: bash
-        run: cargo tauri bundle --target ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          rm -rf "target/${{ matrix.target }}/release/bundle"
+          cargo tauri bundle --target ${{ matrix.target }}
 
       - name: Collect release artifacts
         shell: bash
