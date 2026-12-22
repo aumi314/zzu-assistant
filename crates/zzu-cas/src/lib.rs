@@ -776,6 +776,35 @@ pub fn tomorrow() -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// 用户状态目录：`$XDG_STATE_HOME`，否则 `$HOME/.local/state`；Windows 上 `HOME` 缺省时用 `%USERPROFILE%\.local\state`。
+///
+/// 会话存档、体育场馆令牌缓存等文件都放在其下的 `zzu-campus/` 子目录里。
+#[must_use]
+pub fn state_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("XDG_STATE_HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|value| !value.is_empty())
+                .map(|home| std::path::PathBuf::from(home).join(".local/state"))
+        })
+        .or_else(default_state_dir)
+}
+
+/// Windows 的 `cmd`/PowerShell 默认不设 `HOME`，用 `%USERPROFILE%` 兜底；其它平台没有额外兜底。
+#[cfg(windows)]
+fn default_state_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .filter(|value| !value.is_empty())
+        .map(|home| std::path::PathBuf::from(home).join(".local/state"))
+}
+
+#[cfg(not(windows))]
+fn default_state_dir() -> Option<std::path::PathBuf> {
+    None
+}
+
 /// 公历日期换算（Howard Hinnant 的 `civil_from_days`）。
 pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;

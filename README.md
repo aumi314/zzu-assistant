@@ -104,7 +104,7 @@ zzu-campus sports cancel --account 2021000101 --id <预约ID>       # 取消
 
 统一身份认证密码默认在终端交互输入；受信任的本机自动化可用环境变量 `ZZU_CAS_PASSWORD` 传入（不落盘、不写日志）。
 
-**会话存档**：登录成功后令牌写入 `~/.local/state/zzu-campus/session.json`（权限 `0600`，可用 `ZZU_CAS_SESSION` 改路径），之后的命令直接复用，不再重复登录；令牌快过期时自动用密码重登。首次登录若触发短信 MFA，验证通过后会把本设备标记为受信任（`trustUsedAgent`），同一设备再登录不再要验证码。短信验证码可用 `ZZU_CAS_SMS_CODE` 非交互传入；`zzu-campus ac logout` 清除存档。
+**会话存档**：登录成功后令牌写入 `~/.local/state/zzu-campus/session.json`（Windows 上 `HOME` 未设置时落在 `%USERPROFILE%\.local\state\zzu-campus\session.json`；权限 `0600`，可用 `ZZU_CAS_SESSION` 改路径），之后的命令直接复用，不再重复登录；令牌快过期时自动用密码重登。首次登录若触发短信 MFA，验证通过后会把本设备标记为受信任（`trustUsedAgent`），同一设备再登录不再要验证码。短信验证码可用 `ZZU_CAS_SMS_CODE` 非交互传入；`zzu-campus ac logout` 清除存档。
 
 校方邮件服务器只下发叶子证书，仓库内置 DigiCert 中间证书补齐信任链，无需额外配置。
 

@@ -59,7 +59,7 @@ impl StoredSession {
     }
 }
 
-/// 会话存档路径：`ZZU_CAS_SESSION`，否则 `$XDG_STATE_HOME/zzu-campus/session.json`。
+/// 会话存档路径：`ZZU_CAS_SESSION`，否则 `<state_dir>/zzu-campus/session.json`（见 [`zzu_cas::state_dir`]）。
 #[must_use]
 pub fn session_path() -> Option<PathBuf> {
     if let Some(value) = std::env::var_os("ZZU_CAS_SESSION") {
@@ -68,12 +68,7 @@ pub fn session_path() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
-        })?;
-    Some(base.join("zzu-campus/session.json"))
+    zzu_cas::state_dir().map(|base| base.join("zzu-campus/session.json"))
 }
 
 /// 设备标识：优先用存档里的，其次按机器生成一个稳定的随机值并写入存档。

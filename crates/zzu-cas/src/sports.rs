@@ -614,12 +614,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 
 /// Path of the cached OIDC token, under the user's state directory.
 fn token_cache_path() -> Option<std::path::PathBuf> {
-    let base = std::env::var_os("XDG_STATE_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state"))
-        })?;
-    Some(base.join("zzu-campus/sports_token.json"))
+    crate::state_dir().map(|base| base.join("zzu-campus/sports_token.json"))
 }
 
 /// Read a still-fresh token from disk, if any.
